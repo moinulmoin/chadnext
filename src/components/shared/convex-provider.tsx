@@ -7,8 +7,11 @@ import { ConvexBetterAuthProvider } from "@convex-dev/better-auth/react";
 import { env } from "@/lib/env";
 import { authClient } from "@/lib/auth-client";
 
-const convex = new ConvexReactClient(
+export const convex = new ConvexReactClient(
   env.NEXT_PUBLIC_CONVEX_URL ?? "https://placeholder.convex.cloud",
+  // Hold queries until the first auth token arrives; otherwise a hard load of
+  // an authed page queries anonymously and throws "Unauthorized".
+  { expectAuth: true },
 );
 
 /**

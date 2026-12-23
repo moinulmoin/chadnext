@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { type GenericId } from "convex/values";
-import { useMutation } from "convex/react";
+import { useAction, useMutation } from "convex/react";
 import { useQuery } from "@tanstack/react-query";
 import { convexQuery } from "@convex-dev/react-query";
 import Markdown from "react-markdown";
@@ -25,7 +25,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import { timeAgo } from "@/lib/utils";
+import { errorMessage, timeAgo } from "@/lib/utils";
 
 const MARKDOWN_CLASSES =
   "[&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold [&_p]:my-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-muted-foreground/30 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 [&_hr]:my-4 [&_border-t]:my-4";
@@ -50,7 +50,7 @@ export default function RunDetailPage() {
 
   const retryRun = useMutation(api.runs.retryRun);
   const deleteRun = useMutation(api.runs.deleteRun);
-  const processRun = useMutation(api.runs.processRun);
+  const processRun = useAction(api.runs.processRun);
 
   const [isDeleting, setIsDeleting] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
@@ -67,7 +67,7 @@ export default function RunDetailPage() {
         toast.error("Run processing failed", { description: message });
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to retry run.";
+      const message = errorMessage(error, "Failed to retry run.");
       toast.error(message);
     } finally {
       setIsRetrying(false);

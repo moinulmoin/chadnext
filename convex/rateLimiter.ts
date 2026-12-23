@@ -57,7 +57,7 @@ export const getSigmaChatUsage = query({
     used: v.number(),
     limit: v.number(),
   }),
-  handler: async (ctx) => {
+  handler: async (ctx): Promise<{ used: number; limit: number }> => {
     const userId = await requireViewer(ctx);
     const plan: "free" | "pro" = await ctx.runQuery(
       internal.billing.getUserPlanInternal,

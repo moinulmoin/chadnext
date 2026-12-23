@@ -23,12 +23,12 @@ export default function SettingsPage() {
   const [newPictureFile, setNewPictureFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const initializeForm = () => {
-    if (profile) {
-      setName(profile.name);
-      setPreviewUrl(profile.picture || null);
-    }
-  };
+  const [loadedProfile, setLoadedProfile] = useState<typeof profile>();
+  if (profile && profile !== loadedProfile) {
+    setLoadedProfile(profile);
+    setName(profile.name);
+    setPreviewUrl(profile.picture);
+  }
 
   const handleFileSelect = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -108,9 +108,6 @@ export default function SettingsPage() {
 
       toast.success("Profile updated");
 
-      if (!storageId) {
-        setPreviewUrl(null);
-      }
       setNewPictureFile(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
@@ -123,15 +120,13 @@ export default function SettingsPage() {
     }
   };
 
-  if (profile === undefined) {
+  if (!profile) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </div>
     );
   }
-
-  initializeForm();
 
   return (
     <div className="space-y-6">

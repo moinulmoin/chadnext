@@ -3,7 +3,7 @@
 import { Component, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMutation, usePaginatedQuery } from "convex/react";
+import { useAction, useMutation, usePaginatedQuery } from "convex/react";
 import { useQuery } from "@tanstack/react-query";
 import { convexQuery } from "@convex-dev/react-query";
 import { ArrowDown, Loader2, Play, Zap } from "lucide-react";
@@ -34,7 +34,7 @@ import {
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { subscriptionPlans } from "@/config/subscription";
-import { timeAgo } from "@/lib/utils";
+import { errorMessage, timeAgo } from "@/lib/utils";
 
 const MAX_INSTRUCTION_LENGTH = 2000;
 const RUNS_PAGE_SIZE = 100;
@@ -80,7 +80,7 @@ function RunsTable() {
   const subscriptionQuery = useQuery(convexQuery(api.billing.getUserSubscription, {}));
 
   const createRun = useMutation(api.runs.createRun);
-  const processRun = useMutation(api.runs.processRun);
+  const processRun = useAction(api.runs.processRun);
   const seedDemoRuns = useMutation(api.seed.seedDemoRuns);
 
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -129,7 +129,7 @@ function RunsTable() {
         toast.error("Run processing failed", { description: message });
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to create run.";
+      const message = errorMessage(error, "Failed to create run.");
       setCreateError(message);
 
       if (message.includes("Free plan limited")) {

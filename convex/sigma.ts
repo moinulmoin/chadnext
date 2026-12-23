@@ -20,6 +20,7 @@ import { ConvexError, type GenericId, v } from "convex/values";
 import { z } from "zod";
 
 import { components, internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { aiProvider, defaultModelId, resolveLanguageModel } from "./aiConfig";
 import { authComponent } from "./auth";
@@ -104,6 +105,7 @@ async function assertThreadOwner(
 /** Shape of an approvals record (mirrors convex/schema.ts). */
 type ApprovalRecord = {
   _id: GenericId<"approvals">;
+  _creationTime: number;
   userId: GenericId<"users">;
   threadId: string;
   toolCallId: string;
@@ -116,6 +118,7 @@ type ApprovalRecord = {
 
 const approvalRecordValidator = v.object({
   _id: v.id("approvals"),
+  _creationTime: v.number(),
   userId: v.id("users"),
   threadId: v.string(),
   toolCallId: v.string(),
@@ -496,7 +499,13 @@ export const continueConversation = internalAction({
 // The 7 tools (reads auto-run; writes gated by the Confirm Gate)
 // ---------------------------------------------------------------------------
 
-function summarizeRun(run: any) {
+type RunStats = {
+  totalRuns: number;
+  runsToday: number;
+  tokensThisMonth: number;
+};
+
+function summarizeRun(run: Doc<"runs">) {
   return {
     id: String(run._id),
     instruction: run.instruction,
@@ -512,7 +521,7 @@ const listRunsTool = createTool({
   inputSchema: z.object({
     limit: z.number().int().min(1).max(MAX_LIST_RUNS).default(5),
   }),
-  execute: async (ctx, args) => {
+  execute: async (ctx, args): Promise<{ runs: ReturnType<typeof summarizeRun>[] }> => {
     if (!ctx.userId) throw new Error("No user context");
     const runs = await ctx.runQuery(internal.runs.listRecentInternal, {
       userId: ctx.userId as GenericId<"users">,
@@ -525,7 +534,10 @@ const listRunsTool = createTool({
 const getRunTool = createTool({
   description: "Get one of the user's runs by id, including its artifact.",
   inputSchema: z.object({ runId: z.string() }),
-  execute: async (ctx, args) => {
+  execute: async (ctx, args): Promise<
+    | { run: null; note: string }
+    | { run: ReturnType<typeof summarizeRun> & { output: string | null } }
+  > => {
     if (!ctx.userId) throw new Error("No user context");
     const run = await ctx.runQuery(internal.runs.getRunInternal, {
       runId: args.runId as GenericId<"runs">,
@@ -541,7 +553,7 @@ const getDashboardStatsTool = createTool({
   description:
     "Get the user's dashboard stats: total runs, runs today, tokens this month.",
   inputSchema: z.object({}),
-  execute: async (ctx) => {
+  execute: async (ctx): Promise<RunStats> => {
     if (!ctx.userId) throw new Error("No user context");
     return await ctx.runQuery(internal.runs.getStatsInternal, {
       userId: ctx.userId as GenericId<"users">,
@@ -553,13 +565,19 @@ const getSubscriptionStatusTool = createTool({
   description:
     "Get the user's plan and usage: current plan, runs used today vs the free daily limit, tokens this month.",
   inputSchema: z.object({}),
-  execute: async (ctx) => {
+  execute: async (ctx): Promise<
+    RunStats & {
+      plan: "free" | "pro";
+      freeRunsPerDay: number | null;
+      note: string;
+    }
+  > => {
     if (!ctx.userId) throw new Error("No user context");
     const userId = ctx.userId as GenericId<"users">;
-    const stats = await ctx.runQuery(internal.runs.getStatsInternal, {
+    const stats: RunStats = await ctx.runQuery(internal.runs.getStatsInternal, {
       userId,
     });
-    const plan = await ctx.runQuery(internal.billing.getUserPlanInternal, {
+    const plan: "free" | "pro" = await ctx.runQuery(internal.billing.getUserPlanInternal, {
       userId,
     });
     return {
@@ -598,7 +616,7 @@ const createRunTool = createTool({
     instruction: z.string().min(1).max(2000),
   }),
   needsApproval: gateApproval("createRun"),
-  execute: async (ctx, args, options) => {
+  execute: async (ctx, args, options): Promise<{ runId: string; status: string }> => {
     if (!ctx.userId) throw new Error("No user context");
     // CONFIRM GATE: re-validate the approved record server-side before the
     // business mutation. Never reachable with a pending/denied record.
@@ -714,7 +732,7 @@ export const createThread = mutation({
   returns: v.string(),
   handler: async (ctx, args) => {
     const viewer = await requireViewer(ctx);
-    const threadId = await sigma.createThread(ctx, {
+    const { threadId } = await sigma.createThread(ctx, {
       userId: viewer,
       title: args.title,
     });

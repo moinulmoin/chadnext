@@ -88,7 +88,7 @@ export const getProfile = query({
     v.null()
   ),
   handler: async (ctx) => {
-    const userId = requireUserId(ctx);
+    const userId = await requireUserId(ctx);
     const user = await ctx.db.get(userId);
 
     if (!user) {
@@ -96,7 +96,9 @@ export const getProfile = query({
     }
 
     let pictureUrl: string | null = null;
-    if (user.picture) {
+    if (user.picture?.startsWith("https://")) {
+      pictureUrl = user.picture; // OAuth avatar, not an upload.
+    } else if (user.picture) {
       pictureUrl = await ctx.storage.getUrl(user.picture as GenericId<"_storage">);
     }
 
@@ -121,7 +123,7 @@ export const updateProfile = mutation({
 
     const updates: {
       name?: string;
-      picture?: GenericId<"_storage"> | null;
+      picture?: GenericId<"_storage">;
       updatedAt: number;
     } = {
       updatedAt: Date.now(),
