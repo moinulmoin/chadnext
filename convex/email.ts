@@ -3,6 +3,7 @@ import { v } from "convex/values";
 
 import { components } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
+import { emailDelivery } from "./signIn";
 
 /**
  * Email triggers (Resend via the @convex-dev/resend component).
@@ -169,11 +170,16 @@ export const sendOtpEmail = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    if (!emailEnabled()) {
-      // Never log the OTP code itself.
-      console.debug(
-        `[email] email delivery disabled (no RESEND_API_KEY) — skipping OTP email to ${args.email}`,
+    const delivery = emailDelivery();
+    if (delivery === "terminal") {
+      console.log(
+        `Email is not set up. Sign-in code for ${args.email}: ${args.code}`,
       );
+      return null;
+    }
+    if (delivery === "off") {
+      // Never log the OTP code here: this can be a production deployment.
+      console.warn("[email] Email is not configured (no RESEND_API_KEY).");
       return null;
     }
     const type = args.type ?? "sign-in";

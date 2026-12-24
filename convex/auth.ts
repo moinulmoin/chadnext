@@ -11,11 +11,13 @@ import {
 import { convex } from "@convex-dev/better-auth/plugins";
 import { requireActionCtx } from "@convex-dev/better-auth/utils";
 import { betterAuth, type BetterAuthOptions } from "better-auth/minimal";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins";
 import { query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import authConfig from "./auth.config";
+import { EMAIL_NOT_CONFIGURED, emailDelivery, githubCredentials } from "./signIn";
 
 const siteUrl =
   process.env.BETTER_AUTH_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
@@ -86,6 +88,8 @@ export const authComponent = createClient<any>(components.betterAuth, {
 export const { onCreate, onUpdate, onDelete } = authComponent.triggersApi();
 
 export const createAuthOptions = (ctx: GenericCtx<any>) => {
+  const github = githubCredentials();
+
   return {
     baseURL: siteUrl,
     trustedOrigins: [siteUrl],
@@ -95,11 +99,18 @@ export const createAuthOptions = (ctx: GenericCtx<any>) => {
       expiresIn: 60 * 60 * 24 * 30,
       updateAge: 60 * 60 * 24,
     },
-    socialProviders: {
-      github: {
-        clientId: process.env.GITHUB_CLIENT_ID!,
-        clientSecret: process.env.GITHUB_CLIENT_SECRET!,
-      },
+    socialProviders: github ? { github } : {},
+    hooks: {
+      // Checked here because better-auth swallows errors thrown by
+      // sendVerificationOTP and would report the code as sent.
+      before: createAuthMiddleware(async (request) => {
+        if (
+          request.path === "/email-otp/send-verification-otp" &&
+          emailDelivery() === "off"
+        ) {
+          throw new APIError("BAD_REQUEST", { message: EMAIL_NOT_CONFIGURED });
+        }
+      }),
     },
     databaseHooks: {
       user: {
@@ -144,6 +155,19 @@ export const createAuthOptions = (ctx: GenericCtx<any>) => {
 export const createAuth = (ctx: GenericCtx<any>) => {
   return betterAuth(createAuthOptions(ctx));
 };
+
+/** Public: the login page needs this before anyone is signed in. */
+export const getSignInOptions = query({
+  args: {},
+  returns: v.object({
+    email: v.union(v.literal("email"), v.literal("terminal"), v.literal("off")),
+    github: v.boolean(),
+  }),
+  handler: async () => ({
+    email: emailDelivery(),
+    github: githubCredentials() !== null,
+  }),
+});
 
 export const getCurrentUserId = query({
   args: {},
