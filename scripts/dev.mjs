@@ -151,11 +151,6 @@ async function start() {
     .join("\n");
   if (cleaned !== file) writeFileSync(ENV_FILE, cleaned);
 
-  if (!settings().BETTER_AUTH_SECRET) {
-    writeSetting("BETTER_AUTH_SECRET", randomBytes(32).toString("base64"));
-    log(`Generated BETTER_AUTH_SECRET in ${ENV_FILE}`);
-  }
-
   const env = settings();
   const port = appPort(env);
   if (!(await portIsFree(port))) {
@@ -220,6 +215,12 @@ function configureDeployment() {
   }
 
   const onDeployment = parseEnv(convex(["env", "list"]));
+  // A deployment that already has a secret keeps it, and needs none here.
+  if (!env.BETTER_AUTH_SECRET && !onDeployment.BETTER_AUTH_SECRET) {
+    env.BETTER_AUTH_SECRET = randomBytes(32).toString("base64");
+    writeSetting("BETTER_AUTH_SECRET", env.BETTER_AUTH_SECRET);
+    log(`Generated BETTER_AUTH_SECRET in ${ENV_FILE}`);
+  }
   const wanted = Object.fromEntries(
     CONVEX_VARS.filter((name) => env[name]).map((name) => [name, env[name]]),
   );

@@ -15,7 +15,7 @@ Every AI app has to build the same two loops. ChadNext ships both, wired end-to-
 | **The AI Job Loop** (product side) | The `Runs` demo entity: submit an instruction → `queued → running → succeeded` with live status, a markdown **artifact** you keep, token/cost metering, retry, and a free-tier daily limit that fires your upgrade CTA at the moment of value. The run loop works with **zero AI keys** (deterministic mock mode). |
 | **The Approved-Action Loop** (agent side) | **Sigma**, the in-app assistant: 7 tools over your real data. Reads answer with live UI rendered in chat. Writes hit the **Confirm Gate** — server-enforced approval records; a denied action has zero data side-effects. Memory with a "What Sigma knows" transparency panel. |
 
-And the third layer nobody else ships: **the repo itself is agent-native.** `AGENTS.md` is the canonical guide your Cursor / Claude Code / Codex agent reads to extend the template safely — swap the demo noun for your entity (`Invoice`, `Client`, anything), add a Sigma tool, gate a feature behind Pro. The recipes are written and grounded in this codebase.
+**The repo is set up for coding agents:** one command starts it, `pnpm check` proves a change, and `AGENTS.md` is the canonical guide your Cursor / Claude Code / Codex agent reads to extend the template safely — swap the demo noun for your entity (`Invoice`, `Client`, anything), add a Sigma tool, gate a feature behind Pro. The recipes are written and grounded in this codebase.
 
 ## What's inside
 
@@ -34,58 +34,67 @@ And the third layer nobody else ships: **the repo itself is agent-native.** `AGE
 
 ## Quickstart
 
+You need Node.js 22+ and [pnpm](https://pnpm.io) 11+. No accounts or keys.
+
 ```bash
 git clone https://github.com/moinulmoin/chadnext.git
 cd chadnext
-pnpm install
-
-# 1. Configure env FIRST (so the next step doesn't clobber it)
-cp example.env .env.local   # fill in what you have; almost everything is optional
-
-# 2. Initialize Convex (interactive: creates your free account + deployment).
-#    This also writes the real CONVEX_DEPLOYMENT / NEXT_PUBLIC_CONVEX_URL
-#    values into .env.local for you.
-npx convex dev
-
-# 3. Run
 pnpm dev
 ```
 
-**Two runtimes, one truth:** ChadNext runs Next.js *and* Convex side by side, and several vars are read by **both** — `BETTER_AUTH_SECRET`, `GITHUB_CLIENT_ID/SECRET`, the AI keys, `POLAR_*`, and `RESEND_API_KEY` must also be set on your Convex deployment:
+`pnpm dev` installs dependencies, creates `.env.local`, generates the auth secret, starts a local Convex deployment and starts Next.js. It asks nothing, and running it again is safe: values you have set are never changed.
+
+Then:
+
+1. Open [http://localhost:3000/login](http://localhost:3000/login), enter any email address and press **Send OTP**.
+2. Copy the 6-digit code from the terminal running `pnpm dev` (look for `Sign-in code for`), enter it and continue to the dashboard.
+3. Open **Runs**, press **New Run**, type an instruction and press **Start Run**. It finishes with mock output.
+
+## Check your changes
 
 ```bash
-npx convex env set BETTER_AUTH_SECRET $(openssl rand -base64 32)
-npx convex env set GITHUB_CLIENT_ID <value>
-npx convex env set GITHUB_CLIENT_SECRET <value>
+pnpm check   # typecheck, lint, tests and build; no accounts or prompts
 ```
 
-(The build and landing page render with zero keys. The dashboard is login-gated — GitHub OAuth needs the credentials above in both runtimes. Optional `BETTER_AUTH_URL` overrides the app URL better-auth uses; it defaults to `NEXT_PUBLIC_APP_URL`.)
+CI runs the same command.
 
-Sign-in is the only hard gate. After it, add keys progressively:
+## Add keys when you want them
+
+Put them in `.env.local` (see `example.env`) and restart `pnpm dev`, which copies them to your Convex deployment if they are not set there. To change a value the deployment already has, use `npx convex env set NAME value`.
 
 | Key | Unlocks |
 |---|---|
-| — | Landing, docs, build — plus the **run loop in deterministic mock mode** once you're signed in (no AI keys needed) |
-| `VERCEL_AI_GATEWAY_API_KEY` | Real model responses (one key, every provider — no markup) |
-| `GITHUB_CLIENT_ID/SECRET`, `BETTER_AUTH_SECRET` | GitHub OAuth login (required for the dashboard) |
+| `VERCEL_AI_GATEWAY_API_KEY` (or `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) | Real model responses |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub sign-in |
+| `RESEND_API_KEY` | Sign-in codes and other mail sent by email |
 | `POLAR_ORGANIZATION_TOKEN`, `POLAR_PRO_PRODUCT_ID`, `POLAR_WEBHOOK_SECRET` | Checkout, portal, plan-gated quotas |
-| `RESEND_API_KEY` | Transactional email (also required for Email OTP login) |
-| `NEXT_PUBLIC_POSTHOG_KEY` | Analytics + error tracking |
+| `NEXT_PUBLIC_POSTHOG_KEY` | Analytics and error tracking |
 
-Full docs at the `/docs` route after `pnpm dev`.
+Sign-in codes are printed only by a local deployment. Anywhere else, email sign-in needs `RESEND_API_KEY`; without it the login page says email is not configured and no code is logged.
 
-## The fork flow (why it's fast)
+## Use a Convex cloud project
 
-1. Clone, set the two auth vars, log in — the run loop works in mock mode immediately, no AI keys.
+```bash
+npx convex dev --configure   # log in and pick the project, then stop it with Ctrl+C
+pnpm dev
+```
+
+A cloud deployment needs `RESEND_API_KEY` or the GitHub keys for sign-in. If you prefer two terminals, run `npx convex dev` in one and `pnpm dev:next` in the other.
+
+Full docs are at the `/docs` route.
+
+## The fork flow
+
+1. Run `pnpm dev` and sign in.
 2. Open your AI coding agent and say: *"Replace the Runs entity with `Invoice` — follow AGENTS.md."*
 3. The agent follows the **Swap the Noun** recipe: schema → Convex functions (with ownership checks) → quota → UI → Sigma tools.
-4. Deploy to Vercel. Done.
+4. Run `pnpm check`, then deploy.
 
 ## Deploy
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fmoinulmoin%2Fchadnext&env=NEXT_PUBLIC_CONVEX_URL,BETTER_AUTH_SECRET,GITHUB_CLIENT_ID,GITHUB_CLIENT_SECRET)
 
-The button deploys the Next.js app only. Then create + push your Convex deployment (`npx convex dev`) and set the auth/AI/Polar vars on it — see the docs (this template is not one-click-with-auth; login needs the Convex-side vars too).
+The button deploys the Next.js app only. Then push your Convex production deployment (`npx convex deploy`) and set the auth, email, AI and Polar vars on it with `npx convex env set --prod` — see the docs (this template is not one-click-with-auth; login needs the Convex-side vars too).
 
 > Polar webhook: point it at `<your-deployment>.convex.site/polar/events` with `subscription.*` + `product.*` events.
 
