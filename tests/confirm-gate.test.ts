@@ -158,6 +158,19 @@ test("another user cannot approve or deny a request", async () => {
   );
 });
 
+test("a thread owner cannot decide another user's record", async () => {
+  const w = await world();
+  const approvalId = await requestApproval(w, "createRun", w.bob.userId);
+  const args = { threadId: w.threadId, approvalId };
+
+  await expect(
+    w.alice.as.mutation(api.sigma.approveToolCall, args),
+  ).rejects.toThrow("Approval not found");
+  await expect(
+    w.alice.as.mutation(api.sigma.denyToolCall, args),
+  ).rejects.toThrow("Approval not found");
+});
+
 test("an approval only covers the user who owns it", async () => {
   const w = await world();
   const approvalId = await requestApproval(w, "createRun");
