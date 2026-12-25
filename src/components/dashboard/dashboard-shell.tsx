@@ -9,6 +9,7 @@ import {
   Bot,
   CreditCard,
   History,
+  Plug, // agent-access
   Settings2,
   ShieldCheck,
   Zap,
@@ -36,11 +37,15 @@ import {
   SidebarSeparator,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
+import { agentAccess } from "@/config/agents"; // agent-access
 
 const navigationItems = [
   { href: "/dashboard/runs", label: "Runs", icon: Zap },
   { href: "/dashboard/approvals", label: "Approvals", icon: ShieldCheck },
   { href: "/dashboard/activity", label: "Activity", icon: History },
+  ...(agentAccess.enabled // agent-access
+    ? [{ href: "/dashboard/agents", label: "Connected agents", icon: Plug }] // agent-access
+    : []), // agent-access
   { href: "/dashboard/billing", label: "Billing", icon: CreditCard },
   { href: "/dashboard/settings", label: "Settings", icon: Settings2 },
   { href: "/dashboard/chat", label: "Sigma", icon: Bot },

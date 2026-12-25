@@ -23,7 +23,7 @@ import { z } from "zod";
 import { subscriptionPlans } from "../src/config/subscription";
 import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { action, internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
+import { action, internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx } from "./_generated/server";
 import { requireViewer, requireWorkspace } from "./access";
 import { findApproval, toRefusal, type Outcome } from "./actions";
 import { toApproval, type Approval } from "./approvals";
@@ -66,7 +66,7 @@ export const getThreadScope = internalQuery({
 
 /** Every thread access goes through here, in any kind of function. */
 async function requireThread(
-  ctx: Pick<QueryCtx, "runQuery">,
+  ctx: Pick<ActionCtx, "runQuery">,
   userId: Id<"users">,
   threadId: string,
 ): Promise<Scope> {
@@ -84,7 +84,7 @@ async function requireThread(
 async function toolActor(ctx: {
   userId?: string;
   threadId?: string;
-  runQuery: QueryCtx["runQuery"];
+  runQuery: ActionCtx["runQuery"];
 }): Promise<Actor> {
   const { userId, threadId } = ctx;
   if (!userId || !threadId) throw new Error("No user context");

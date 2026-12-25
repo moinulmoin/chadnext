@@ -24,6 +24,7 @@ Every AI app has to build the same two loops. ChadNext ships both, wired end-to-
 - **Sigma** — `@convex-dev/agent` on **AI SDK v7** via the **Vercel AI Gateway** (one key → any model; or OpenAI/Anthropic direct)
 - **Auth** — better-auth: GitHub OAuth + Email OTP
 - **Workspaces** — every record belongs to one; access is checked through membership
+- **Agent access** — people connect Claude, ChatGPT or Cursor over MCP, or create API keys; read-only by default, writes wait for approval, and it is [easy to remove](content/docs/agents.mdx)
 - **Billing** — Polar.sh plans (Free / Pro $29) with monthly credits and a hard limit, checkout + portal + signed webhooks; Polar is merchant of record (VAT handled)
 - **Email** — Resend: OTP, welcome, subscription confirmation (from Convex)
 - **Analytics** — PostHog: product analytics + error tracking + AI observability, gracefully optional

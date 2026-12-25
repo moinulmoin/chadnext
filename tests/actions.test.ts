@@ -11,7 +11,7 @@ import {
   type WriteActionName,
 } from "../src/config/actions";
 import { creditCosts, freePlan } from "../src/config/subscription";
-import { balance, setup, signIn, spendAll } from "./convex";
+import { balance, connectAgent, setup, signIn, spendAll } from "./convex";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -26,9 +26,9 @@ const NO_APPROVAL = "No approval covers this request.";
 
 const callers: Record<CallerKind, Actor["caller"]> = {
   person: { kind: "person" },
-  // `world` sets the thread.
+  // `world` sets the thread and the connection.
   sigma: { kind: "sigma", threadId: "" },
-  agent: { kind: "agent", name: "Claude" },
+  agent: { kind: "agent", name: "", connectionId: "" as Id<"agentConnections"> },
 };
 const kinds = Object.keys(callers) as CallerKind[];
 const names = Object.keys(writeActions) as WriteActionName[];
@@ -51,6 +51,7 @@ async function world() {
     kind: "sigma",
     threadId: await alice.as.mutation(api.sigma.createThread, {}),
   };
+  callers.agent = await connectAgent(t, alice, "Claude");
   const addRun = (workspaceId = alice.workspaceId) =>
     t.run((ctx) =>
       ctx.db.insert("runs", {
@@ -241,11 +242,17 @@ describe.each(everyAsk)("an approval of $name by $kind", ({ name, kind }) => {
       }),
     );
     const self = w.actor(kind);
+    // An agent cannot call for anyone without a connection there.
+    const callerIn = async (scope: Actor) => ({
+      ...scope,
+      caller:
+        kind === "agent" ? await connectAgent(w.t, scope, "Claude") : self.caller,
+    });
     const others: Actor[] = [
-      { ...self, caller: { kind: "agent", name: "Cursor" } },
+      { ...self, caller: await connectAgent(w.t, self, "Claude") },
       { ...self, caller: { kind: "sigma", threadId: "thread-2" } },
-      { ...self, userId: w.bob.userId },
-      { ...self, workspaceId: w.bob.workspaceId },
+      await callerIn({ ...self, userId: w.bob.userId }),
+      await callerIn({ ...self, workspaceId: w.bob.workspaceId }),
     ];
     for (const other of others) {
       expect(await w.call(name, other, { approvalId })).toMatchObject({
@@ -440,12 +447,13 @@ test("a request id cannot be moved to other arguments or used by others", async 
     status: "refused",
     message: expect.stringContaining("already used"),
   });
-  // Another agent's identical id is a request of its own.
+  // Another agent's identical id is a request of its own, whatever its name.
+  const namesake = await connectAgent(w.t, w.alice, "Claude");
   expect(
     (
       await w.call(
         "deleteRun",
-        { ...w.actor("agent"), caller: { kind: "agent", name: "Cursor" } },
+        { ...w.actor("agent"), caller: namesake },
         { requestId: "r1", runId: other },
       )
     ).status,
@@ -486,7 +494,10 @@ test.each(everyCall)("$name by $kind needs membership", async ({ name, kind }) =
   // Naming their own workspace does not reach a record in another one.
   if (name !== "createRun") {
     const own = {
-      ...w.actor(kind),
+      caller:
+        kind === "agent"
+          ? await connectAgent(w.t, w.bob, "Claude")
+          : callers[kind],
       workspaceId: w.bob.workspaceId,
       userId: w.bob.userId,
     };
@@ -503,6 +514,84 @@ test.each(everyCall)("$name by $kind needs membership", async ({ name, kind }) =
   }
   expect(await w.data()).toEqual(before);
 });
+
+/** Every way for an agent's connection not to be the one it claims. */
+const lostConnections = {
+  disconnected: (w: World) =>
+    w.t.run((ctx) => ctx.db.delete(connectionOf(callers.agent))),
+  "someone else's": async (w: World) => {
+    callers.agent = await connectAgent(w.t, w.bob, "Claude");
+  },
+  "for another workspace": (w: World) =>
+    w.t.run((ctx) =>
+      ctx.db.patch(connectionOf(callers.agent), {
+        workspaceId: w.bob.workspaceId,
+      }),
+    ),
+};
+type World = Awaited<ReturnType<typeof world>>;
+const connectionOf = (caller: Actor["caller"]) =>
+  (caller as { connectionId: Id<"agentConnections"> }).connectionId;
+
+test.each(Object.entries(lostConnections))(
+  "an agent whose connection is %s can do nothing",
+  async (_, lose) => {
+    const w = await world();
+    await lose(w);
+    const before = await w.data();
+    for (const name of names) {
+      await expect(w.call(name, "agent")).rejects.toThrow("not connected");
+    }
+    await expect(
+      w.t.query(internal.runs.getRunInternal, {
+        ...w.actor("agent"),
+        runId: w.runId,
+      }),
+    ).rejects.toThrow("not connected");
+    expect(await w.data()).toEqual(before);
+  },
+);
+
+test.each(names)("%s is refused on a read-only connection", async (name) => {
+  const w = await world();
+  callers.agent = await connectAgent(w.t, w.alice, "Claude", "read");
+  const before = await w.data();
+  expect(await w.call(name, "agent")).toEqual({
+    status: "refused",
+    message: "This connection can only read.",
+  });
+  expect(await w.data()).toEqual(before);
+  expect(await w.alice.as.query(api.approvals.listPending, {})).toEqual([]);
+});
+
+test.each(names)(
+  "%s approved after its connection became read-only is refused for good",
+  async (name) => {
+    const w = await world();
+    const approvalId = await w.ask(name, "agent", { requestId: "r1" });
+    const setAccess = (access: "read" | "write") =>
+      w.t.run((ctx) =>
+        ctx.db.patch(connectionOf(callers.agent), { access }),
+      );
+    await setAccess("read");
+    const before = await w.data();
+
+    const reason = "This connection can only read.";
+    expect(await w.decide(approvalId, true)).toMatchObject({
+      status: "refused",
+      reason,
+    });
+    await setAccess("write");
+    expect(await w.call(name, "agent", { requestId: "r1", approvalId })).toEqual(
+      { status: "refused", message: NO_APPROVAL },
+    );
+    expect(await w.call(name, "agent", { requestId: "r1" })).toEqual({
+      status: "refused",
+      message: reason,
+    });
+    expect(await w.data()).toEqual(before);
+  },
+);
 
 test.each(kinds)("reads by %s need membership", async (kind) => {
   const w = await world();
@@ -603,7 +692,8 @@ test("the activity log says who, what, on what and the result", async () => {
     expect(entry).toMatchObject({ target: w.runId, userName: "alice" });
     expect(entry.at).toBeGreaterThan(0);
   }
-  expect(entries[1].caller).toEqual({ kind: "agent", name: "Claude" });
+  expect(entries[1].caller).toEqual(callers.agent);
+  expect(entries[1].caller).toMatchObject({ kind: "agent", name: "Claude" });
 
   expect((await w.bob.as.query(api.activity.list, page)).page).toEqual([]);
   await expect(w.t.query(api.activity.list, page)).rejects.toThrow(
@@ -658,6 +748,13 @@ const otherMutations = [
   "email.sendOtpEmail",
   "email.sendSubscriptionEmail",
   "email.sendWelcomeEmail",
+  // agent-access: start
+  // A person connecting and disconnecting agents, and the limit on MCP calls.
+  "connections.admit",
+  "connections.settleRequest",
+  "connections.addApiKey",
+  "connections.disconnect",
+  // agent-access: end
   // A person's own chats, memories and profile.
   "sigma.createThread",
   "sigma.stopStream",

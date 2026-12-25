@@ -7,8 +7,16 @@ import { writeActions, type WriteActionName } from "../src/config/actions";
 export const callerValidator = v.union(
   v.object({ kind: v.literal("person") }),
   v.object({ kind: v.literal("sigma"), threadId: v.string() }),
-  v.object({ kind: v.literal("agent"), name: v.string() }),
+  v.object({
+    kind: v.literal("agent"),
+    // The connection says which agent it is; names are not unique.
+    connectionId: v.id("agentConnections"),
+    name: v.string(),
+  }),
 );
+
+/** A "read" connection cannot call an action that writes. */
+export const agentAccessValidator = v.union(v.literal("read"), v.literal("write"));
 
 const actionName = v.union(
   ...(Object.keys(writeActions) as WriteActionName[]).map((name) =>
@@ -187,6 +195,18 @@ export default defineSchema({
   activity: defineTable(activityFields)
     .index("by_workspaceId", ["workspaceId"])
     .index("by_workspaceId_and_requestId", ["workspaceId", "requestId"]),
+
+  // Outside agents and API keys that act for a user in one workspace. Deleting
+  // the row disconnects it. Its tokens live, hashed, in the mcp component, where
+  // this row's id is the "user" they belong to (convex/connections.ts).
+  agentConnections: defineTable({
+    workspaceId: v.id("workspaces"),
+    userId: v.id("users"),
+    kind: v.union(v.literal("agent"), v.literal("apiKey")),
+    // An agent chooses its own name.
+    name: v.string(),
+    access: agentAccessValidator,
+  }).index("by_userId", ["userId"]),
 
   // Sigma's threads live in the agent component, which only knows their user.
   sigmaThreads: defineTable({

@@ -23,7 +23,7 @@ import {
 import { requireCredits } from "./credits";
 import {
   actorArgs,
-  requireMember,
+  requireCaller,
   type Actor,
   type Scope,
 } from "./membership";
@@ -109,17 +109,32 @@ export function writeAction<Args extends PropertyValidators, State>(spec: {
       };
 
       // Not logged: the log belongs to a workspace they are not in.
-      await requireMember(ctx, actor);
+      await requireCaller(ctx, actor);
+
+      const approval = approvalId ? await ctx.db.get(approvalId) : null;
+      const approved =
+        approval !== null && covers(approval, actor, action, args);
 
       const refuse = async (refusal: Refusal): Promise<Outcome> => {
+        if (approved) {
+          await ctx.db.patch(approval._id, {
+            status: "refused",
+            reason: refusal.message,
+          });
+        }
         await logRefusal(ctx, { ...entry, reason: refusal.message });
         return { status: "refused", ...refusal };
       };
 
-      let approval: Doc<"approvals"> | null = null;
+      if (caller.kind === "agent") {
+        const connection = await ctx.db.get(caller.connectionId);
+        if (connection?.access !== "write") {
+          return await refuse({ message: "This connection can only read." });
+        }
+      }
+
       if (approvalId) {
-        approval = await ctx.db.get(approvalId);
-        if (!approval || !covers(approval, actor, action, args)) {
+        if (!approved) {
           return await refuse({ message: "No approval covers this request." });
         }
       } else if (requestId) {
@@ -139,22 +154,15 @@ export function writeAction<Args extends PropertyValidators, State>(spec: {
         if (spec.credits) await requireCredits(ctx, workspaceId, spec.credits);
       } catch (error) {
         if (!(error instanceof ConvexError)) throw error;
-        const refusal = toRefusal(error);
-        if (approval) {
-          await ctx.db.patch(approval._id, {
-            status: "refused",
-            reason: refusal.message,
-          });
-        }
-        return await refuse(refusal);
+        return await refuse(toRefusal(error));
       }
 
-      if (!approval && writeActions[action].needsApproval[caller.kind]) {
+      if (!approved && writeActions[action].needsApproval[caller.kind]) {
         return await askForApproval(ctx, entry, args, spec.describe?.(state));
       }
 
       const id = await spec.write(ctx, scope, state);
-      if (approval) {
+      if (approved) {
         await ctx.db.patch(approval._id, { status: "done", resultId: id });
       }
       await ctx.db.insert("activity", { ...entry, target: id, result: "done" });
@@ -181,7 +189,7 @@ export function toRefusal(error: ConvexError<Refusal | string>): Refusal {
 const same = (a: unknown, b: unknown) =>
   compareValues(a as never, b as never) === 0;
 
-const isFrom = (record: Actor, actor: Actor) =>
+export const isFrom = (record: Actor, actor: Actor) =>
   record.workspaceId === actor.workspaceId &&
   record.userId === actor.userId &&
   same(record.caller, actor.caller);
@@ -250,7 +258,7 @@ async function entriesFor(ctx: QueryCtx, actor: Actor, requestId: string) {
   return entries.filter((entry) => isFrom(entry, actor));
 }
 
-function approvalOutcome(approval: Doc<"approvals">): Outcome {
+export function approvalOutcome(approval: Doc<"approvals">): Outcome {
   switch (approval.status) {
     case "pending":
     case "approved":

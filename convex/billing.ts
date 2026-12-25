@@ -216,7 +216,11 @@ export const getCheckoutUrl = action({
       return null;
     }
 
-    const checkout = await polar.createCheckoutSession(ctx, {
+    // Made for a mutation's context; it only uses what an action has too.
+    const polarCtx = ctx as unknown as Parameters<
+      typeof polar.createCheckoutSession
+    >[0];
+    const checkout = await polar.createCheckoutSession(polarCtx, {
       productIds: [productId],
       userId: workspaceId,
       email,

@@ -12,6 +12,7 @@ import {
 } from "./_generated/server";
 import { requireViewer, requireWorkspace } from "./access";
 import type { Outcome } from "./actions";
+import { DISCONNECTED, isConnected } from "./connections"; // agent-access
 import { isMember } from "./membership";
 import { approvalFields, approvalStatus, callerValidator } from "./schema";
 
@@ -117,6 +118,8 @@ export const decide = mutation({
         await close(ctx, approval, "expired");
       } else if (!approve) {
         await close(ctx, approval, "denied");
+      } else if (!(await isConnected(ctx, approval.caller))) { // agent-access
+        await close(ctx, approval, "refused", DISCONNECTED); // agent-access
       } else {
         await ctx.db.patch(approvalId, { status: "approved" });
         const { workspaceId, caller, requestId, args } = approval;
@@ -150,12 +153,13 @@ export const expire = internalMutation({
 });
 
 /** Ends a request without running it. */
-async function close(
+export async function close(
   ctx: MutationCtx,
   approval: Doc<"approvals">,
-  status: "denied" | "expired",
+  status: "denied" | "expired" | "refused",
+  reason?: string,
 ) {
-  await ctx.db.patch(approval._id, { status });
+  await ctx.db.patch(approval._id, { status, reason });
   await ctx.db.insert("activity", {
     workspaceId: approval.workspaceId,
     userId: approval.userId,
@@ -164,11 +168,12 @@ async function close(
     target: approval.target,
     approvalId: approval._id,
     result: status,
+    reason,
   });
   await tellCaller(ctx, approval);
 }
 
-/** Outside agents find out by sending the same request id again. */
+/** Outside agents find out by asking (convex/connections.ts). */
 async function tellCaller(ctx: MutationCtx, approval: Doc<"approvals">) {
   if (approval.caller.kind !== "sigma") return;
   try {

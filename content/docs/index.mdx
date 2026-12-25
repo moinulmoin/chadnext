@@ -36,7 +36,7 @@ Then open **Runs** and press **New Run**. Without an AI key it finishes with moc
 pnpm check
 ```
 
-Typecheck, lint, tests and build, with no accounts or prompts. The tests in `tests/` cover workspace access, credits, billing webhooks, approvals, the activity log and who may see sign-in codes. CI runs the same command.
+Typecheck, lint, tests and build, with no accounts or prompts. The tests in `tests/` cover workspace access, credits, billing webhooks, approvals, the activity log, agent access and who may see sign-in codes. CI runs the same command.
 
 ## Keys
 
@@ -58,6 +58,8 @@ Optional `BETTER_AUTH_URL` overrides the app URL better-auth uses; it defaults t
 Every user gets a personal workspace on sign-up, and runs, credits, billing and approvals belong to it. A workspace can have several members, but there is no invite screen yet.
 
 Sigma and outside agents ask before they create, retry or delete anything. Approve or deny their requests on the **Approvals** page or in the chat; a request expires after 24 hours. The **Activity** page lists who did what in the workspace.
+
+People can connect their own agents, such as Claude or Cursor, and create API keys. See [Connect your agent](/docs/agents).
 
 Each plan grants credits per period and a run uses them. A run that cannot be paid for is refused before it starts, and a failed run gives its credits back. Unused credits expire when the next ones arrive: on the 1st of each month (UTC) on Free, and with each paid billing period on Pro. The Billing page shows the balance and every change to it.
 

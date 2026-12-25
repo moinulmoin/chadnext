@@ -6,6 +6,19 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** A path in this app to go to after signing in; anything else is ignored. */
+export function nextPath(next: unknown): string {
+  const origin = "http://app.invalid"
+  if (typeof next === "string" && next.startsWith("/") && URL.canParse(next, origin)) {
+    const url = new URL(next, origin)
+    // "//host" would leave the app again.
+    if (url.origin === origin && !url.pathname.startsWith("//")) {
+      return url.pathname + url.search
+    }
+  }
+  return "/dashboard"
+}
+
 export function timeAgo(timestamp: number) {
   const seconds = Math.floor((Date.now() - timestamp) / 1000)
 

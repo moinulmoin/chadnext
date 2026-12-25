@@ -65,10 +65,12 @@ function SigmaChat() {
     { initialNumItems: MESSAGES_PAGE_SIZE, stream: true },
   );
 
-  const approvalsQuery = useQuery({
-    ...convexQuery(api.sigma.listPendingApprovals, { threadId: activeThreadId ?? "" }),
-    enabled: Boolean(activeThreadId),
-  });
+  const approvalsQuery = useQuery(
+    convexQuery(
+      api.sigma.listPendingApprovals,
+      activeThreadId ? { threadId: activeThreadId } : "skip",
+    ),
+  );
 
   const createThread = useMutation(api.sigma.createThread);
   const sendMessage = useAction(api.sigma.sendMessage);

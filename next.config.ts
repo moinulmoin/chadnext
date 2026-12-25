@@ -6,6 +6,16 @@ const withMDX = createMDX();
 
 const nextConfig: NextConfig = {
   reactCompiler: true,
+  // Pages where one click approves something must not load inside another site.
+  headers: async () => [
+    {
+      source: "/:page(connect|dashboard)/:path*",
+      headers: [
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        { key: "X-Frame-Options", value: "DENY" },
+      ],
+    },
+  ],
 };
 
 // Note: Serwist doesn't support Turbopack in dev. Use `pnpm dev --webpack` for local PWA testing.

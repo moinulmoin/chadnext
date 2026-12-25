@@ -1,4 +1,5 @@
 import agent from "@convex-dev/agent/convex.config";
+import mcp from "@convex-dev/mcp/convex.config"; // agent-access
 import betterAuth from "@convex-dev/better-auth/convex.config";
 import polar from "@convex-dev/polar/convex.config";
 import rateLimiter from "@convex-dev/rate-limiter/convex.config";
@@ -9,6 +10,7 @@ const app = defineApp();
 
 app.use(agent);
 app.use(betterAuth);
+app.use(mcp); // agent-access
 app.use(polar);
 app.use(rateLimiter);
 app.use(resend);

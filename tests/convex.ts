@@ -1,12 +1,14 @@
 /// <reference types="vite/client" />
 import agent from "@convex-dev/agent/test";
 import betterAuth from "@convex-dev/better-auth/test";
+import mcp from "@convex-dev/mcp/test"; // agent-access
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
 
 import { api, components } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { chargeCredits, refreshCredits } from "../convex/credits";
+import type { Actor, Scope } from "../convex/membership";
 import schema from "../convex/schema";
 import { createPersonalWorkspace } from "../convex/workspaces";
 
@@ -17,6 +19,7 @@ export function setup() {
   const t = convexTest(schema, modules);
   agent.register(t);
   betterAuth.register(t);
+  mcp.register(t); // agent-access
   rateLimiter.register(t);
   return t;
 }
@@ -65,6 +68,35 @@ export async function signIn(t: ReturnType<typeof setup>, name: string) {
     throw new Error("Test sign-in did not resolve to the user");
   }
   return { userId, workspaceId, as };
+}
+
+/** A connected outside agent acting for a user in a workspace. */
+export async function connectAgent(
+  t: ReturnType<typeof setup>,
+  scope: Scope,
+  name: string,
+  access: "read" | "write" = "write",
+): Promise<Actor["caller"]> {
+  const { userId, workspaceId } = scope;
+  const connectionId = await t.run((ctx) =>
+    ctx.db.insert("agentConnections", {
+      userId,
+      workspaceId,
+      name,
+      access,
+      kind: "agent",
+    }),
+  );
+  // agent-access: start
+  await t.mutation(components.mcp.grants.createApiKey, {
+    userId: connectionId,
+    name,
+    scopes: ["read", "write"],
+    resource: "http://test",
+    hash: connectionId,
+  });
+  // agent-access: end
+  return { kind: "agent", connectionId, name };
 }
 
 /** A workspace's balance, after checking that its ledger adds up to it. */
