@@ -1,6 +1,68 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
+import { writeActions, type WriteActionName } from "../src/config/actions";
+
+/** What is acting for the user. `sigma` acts within one conversation. */
+export const callerValidator = v.union(
+  v.object({ kind: v.literal("person") }),
+  v.object({ kind: v.literal("sigma"), threadId: v.string() }),
+  v.object({ kind: v.literal("agent"), name: v.string() }),
+);
+
+const actionName = v.union(
+  ...(Object.keys(writeActions) as WriteActionName[]).map((name) =>
+    v.literal(name),
+  ),
+);
+
+export const approvalStatus = v.union(
+  v.literal("pending"),
+  // Only while the request runs, inside the transaction that approved it.
+  v.literal("approved"),
+  v.literal("done"),
+  // Approved, but no longer possible, such as when credits ran out.
+  v.literal("refused"),
+  v.literal("denied"),
+  v.literal("expired"),
+);
+
+export const approvalFields = {
+  workspaceId: v.id("workspaces"),
+  userId: v.id("users"),
+  caller: callerValidator,
+  action: actionName,
+  // The exact arguments that run when a person approves.
+  args: v.record(v.string(), v.any()),
+  summary: v.optional(v.string()),
+  target: v.optional(v.string()),
+  requestId: v.optional(v.string()),
+  status: approvalStatus,
+  expiresAt: v.number(),
+  resultId: v.optional(v.string()),
+  reason: v.optional(v.string()),
+};
+
+export const activityFields = {
+  workspaceId: v.id("workspaces"),
+  userId: v.id("users"),
+  caller: callerValidator,
+  action: actionName,
+  // The id of the record it was about.
+  target: v.optional(v.string()),
+  result: v.union(
+    v.literal("done"),
+    v.literal("waiting"),
+    v.literal("denied"),
+    v.literal("expired"),
+    v.literal("refused"),
+  ),
+  // Why it was refused.
+  reason: v.optional(v.string()),
+  requestId: v.optional(v.string()),
+  approvalId: v.optional(v.id("approvals")),
+};
+
 export default defineSchema({
   users: defineTable({
     name: v.string(),
@@ -48,13 +110,10 @@ export default defineSchema({
     // 1, then one more per retry. Each attempt is charged on its own.
     attempt: v.number(),
     startedAt: v.optional(v.number()),
-    // Sent by the caller so that repeating a create returns the same run.
-    requestId: v.optional(v.string()),
     // Demo rows from seed.ts: never charged.
     isSeed: v.optional(v.boolean()),
   })
     .index("by_workspaceId", ["workspaceId"])
-    .index("by_workspaceId_and_requestId", ["workspaceId", "requestId"])
     // Stuck-run reaper (crons.ts): global scan by status + age.
     .index("by_status_and_createdAt", ["status", "createdAt"]),
 
@@ -113,30 +172,21 @@ export default defineSchema({
     type: v.string(),
   }).index("by_eventId", ["eventId"]),
 
-  // Confirm Gate records for Sigma's gated tools. A gated write is only
-  // executed when a matching record here is "approved" by the owning user;
-  // denial leaves zero data side-effects (only this record + chat messages).
-  // Successful execution flips "approved" → "consumed" so a record can never
-  // replay.
-  approvals: defineTable({
-    workspaceId: v.id("workspaces"),
-    userId: v.id("users"),
-    threadId: v.string(),
-    toolCallId: v.string(),
-    toolName: v.string(),
-    args: v.string(),
-    status: v.union(
-      v.literal("pending"),
-      v.literal("approved"),
-      v.literal("denied"),
-      v.literal("consumed"),
-    ),
-    createdAt: v.number(),
-    decidedAt: v.optional(v.number()),
-  })
+  // Requests that wait for a person, and what became of them
+  // (convex/actions.ts asks, convex/approvals.ts decides).
+  approvals: defineTable(approvalFields)
+    .index("by_workspaceId_and_userId", ["workspaceId", "userId"])
+    .index("by_workspaceId_and_userId_and_status", [
+      "workspaceId",
+      "userId",
+      "status",
+    ])
+    .index("by_workspaceId_and_requestId", ["workspaceId", "requestId"]),
+
+  // Who did what. Append-only, and never holds prompts or outputs.
+  activity: defineTable(activityFields)
     .index("by_workspaceId", ["workspaceId"])
-    .index("by_thread", ["threadId"])
-    .index("by_toolCallId", ["toolCallId"]),
+    .index("by_workspaceId_and_requestId", ["workspaceId", "requestId"]),
 
   // Sigma's threads live in the agent component, which only knows their user.
   sigmaThreads: defineTable({

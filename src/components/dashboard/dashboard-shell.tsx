@@ -3,7 +3,18 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bot, CreditCard, Settings2, Zap } from "lucide-react";
+import { convexQuery } from "@convex-dev/react-query";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Bot,
+  CreditCard,
+  History,
+  Settings2,
+  ShieldCheck,
+  Zap,
+} from "lucide-react";
+
+import { api } from "../../../convex/_generated/api";
 
 import { LogoutButton } from "@/components/auth/logout-button";
 import { CommandMenu } from "@/components/layout/command-menu";
@@ -17,6 +28,7 @@ import {
   SidebarGroupLabel,
   SidebarInset,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
@@ -27,6 +39,8 @@ import {
 
 const navigationItems = [
   { href: "/dashboard/runs", label: "Runs", icon: Zap },
+  { href: "/dashboard/approvals", label: "Approvals", icon: ShieldCheck },
+  { href: "/dashboard/activity", label: "Activity", icon: History },
   { href: "/dashboard/billing", label: "Billing", icon: CreditCard },
   { href: "/dashboard/settings", label: "Settings", icon: Settings2 },
   { href: "/dashboard/chat", label: "Sigma", icon: Bot },
@@ -38,6 +52,7 @@ export function DashboardShell({
   children: ReactNode;
 }) {
   const pathname = usePathname();
+  const { data: pending } = useQuery(convexQuery(api.approvals.listPending, {}));
 
   return (
     <SidebarProvider>
@@ -55,6 +70,9 @@ export function DashboardShell({
                         <span>{item.label}</span>
                       </Link>
                     </SidebarMenuButton>
+                    {item.label === "Approvals" && pending?.length ? (
+                      <SidebarMenuBadge>{pending.length}</SidebarMenuBadge>
+                    ) : null}
                   </SidebarMenuItem>
                 ))}
               </SidebarMenu>

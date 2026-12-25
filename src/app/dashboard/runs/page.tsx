@@ -10,6 +10,7 @@ import { ArrowDown, Loader2, Play, Zap } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
 import { OutOfCredits } from "@/components/dashboard/out-of-credits";
 import { RunStatusBadge } from "@/components/shared/run-status-badge";
 import { Badge } from "@/components/ui/badge";
@@ -34,7 +35,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { errorMessage, isOutOfCredits, timeAgo } from "@/lib/utils";
+import { doneId, errorMessage, isOutOfCredits, timeAgo } from "@/lib/utils";
 
 const MAX_INSTRUCTION_LENGTH = 2000;
 const RUNS_PAGE_SIZE = 100;
@@ -117,7 +118,9 @@ function RunsTable() {
     setCreateError(null);
 
     try {
-      const runId = await createRun({ instruction, requestId });
+      const runId = doneId(
+        await createRun({ instruction, requestId }),
+      ) as Id<"runs">;
 
       toast.success("Run queued");
       resetCreateForm();

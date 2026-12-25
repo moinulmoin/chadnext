@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api, internal } from "../convex/_generated/api";
+import type { Id } from "../convex/_generated/dataModel";
+import { doneId } from "../src/lib/utils";
 import { freePlan } from "../src/config/subscription";
 import { balance, setup, signIn } from "./convex";
 
@@ -47,9 +49,11 @@ async function twoWorkspaces() {
   const t = setup();
   const alice = await signIn(t, "alice");
   const bob = await signIn(t, "bob");
-  const runId = await alice.as.mutation(api.runs.createRun, {
-    instruction: "Alice's private run",
-  });
+  const runId = doneId(
+    await alice.as.mutation(api.runs.createRun, {
+      instruction: "Alice's private run",
+    }),
+  ) as Id<"runs">;
   return { t, alice, bob, runId };
 }
 
@@ -77,7 +81,7 @@ test("membership, not authorship, gives access to a run", async () => {
   expect(await alice.as.query(api.runs.get, { runId })).toBeNull();
   await expect(
     alice.as.mutation(api.runs.deleteRun, { runId }),
-  ).rejects.toThrow("Run not found");
+  ).rejects.toThrow("Workspace not found");
   await expect(alice.as.query(api.runs.list, firstPage)).rejects.toThrow(
     "Workspace not found",
   );
@@ -97,7 +101,12 @@ test("credits and their history stay inside the workspace", async () => {
 
 test("internal functions refuse a workspace the user is not in", async () => {
   const { t, alice, bob, runId } = await twoWorkspaces();
-  const scope = { workspaceId: alice.workspaceId, userId: bob.userId };
+  const caller = { kind: "person" } as const;
+  const scope = {
+    workspaceId: alice.workspaceId,
+    userId: bob.userId,
+    caller,
+  };
 
   await expect(
     t.mutation(internal.runs.createRunInternal, { ...scope, instruction: "x" }),
@@ -107,17 +116,21 @@ test("internal functions refuse a workspace the user is not in", async () => {
     internal.runs.deleteRunInternal,
   ]) {
     await expect(t.mutation(mutation, { ...scope, runId })).rejects.toThrow(
-      "Run not found",
+      "Workspace not found",
     );
     // Nor does naming their own workspace reach a run in another one.
-    await expect(
-      t.mutation(mutation, {
+    expect(
+      await t.mutation(mutation, {
         workspaceId: bob.workspaceId,
         userId: bob.userId,
+        caller,
         runId,
       }),
-    ).rejects.toThrow("Run not found");
+    ).toEqual({ status: "refused", message: "Run not found" });
   }
+  await expect(
+    t.query(internal.runs.getRunInternal, { ...scope, runId }),
+  ).rejects.toThrow("Workspace not found");
   await expect(
     t.query(internal.runs.getStatsInternal, scope),
   ).rejects.toThrow("Workspace not found");

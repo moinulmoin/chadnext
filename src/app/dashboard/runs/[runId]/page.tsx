@@ -25,7 +25,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import { errorMessage, timeAgo } from "@/lib/utils";
+import { doneId, errorMessage, timeAgo } from "@/lib/utils";
 
 const MARKDOWN_CLASSES =
   "[&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold [&_p]:my-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-muted-foreground/30 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 [&_hr]:my-4 [&_border-t]:my-4";
@@ -58,7 +58,7 @@ export default function RunDetailPage() {
   const handleRetry = async () => {
     setIsRetrying(true);
     try {
-      await retryRun({ runId });
+      doneId(await retryRun({ runId }));
 
       toast.success("Run re-queued");
       processRun({ runId }).catch((error) => {
@@ -77,12 +77,11 @@ export default function RunDetailPage() {
   const handleDelete = async () => {
     setIsDeleting(true);
     try {
-      await deleteRun({ runId });
+      doneId(await deleteRun({ runId }));
       toast.success("Run deleted");
       router.push("/dashboard/runs");
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to delete run.";
-      toast.error(message);
+      toast.error(errorMessage(error, "Failed to delete run."));
       setIsDeleting(false);
     }
   };

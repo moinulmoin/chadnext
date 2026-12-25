@@ -7,12 +7,12 @@ import {
 } from "../src/config/subscription";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
-  internalQuery,
   query,
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { requireMember, requireWorkspace, scopeArgs } from "./access";
+import { requireWorkspace } from "./access";
+import { readAction } from "./membership";
 
 /**
  * Plans and credits of a workspace.
@@ -243,6 +243,25 @@ function outOfCreditsMessage(
     : `${problem} New ones arrive once your renewal is paid.`;
 }
 
+/** Throws what `chargeCredits` would, without taking anything. */
+export async function requireCredits(
+  ctx: QueryCtx,
+  workspaceId: Id<"workspaces">,
+  amount: number,
+): Promise<void> {
+  refuseUnpaid(await currentAccount(ctx, workspaceId), amount);
+}
+
+function refuseUnpaid(
+  account: Pick<Account, "plan" | "balance" | "periodEnd">,
+  amount: number,
+): void {
+  const message = outOfCreditsMessage(account, amount);
+  if (message) {
+    throw new ConvexError({ code: "out_of_credits", message });
+  }
+}
+
 /**
  * Takes credits or throws. Call it in the mutation that records the work, so
  * that work which cannot be paid for is never stored or started.
@@ -260,10 +279,7 @@ export async function chargeCredits(
 ): Promise<void> {
   if (await findEntry(ctx, `charge:${charge.key}`)) return;
   const { account } = await refreshCredits(ctx, charge.workspaceId);
-  const message = outOfCreditsMessage(account, charge.amount);
-  if (message) {
-    throw new ConvexError({ code: "out_of_credits", message });
-  }
+  refuseUnpaid(account, charge.amount);
   await post(ctx, account, {
     kind: "charge",
     amount: -charge.amount,
@@ -308,19 +324,24 @@ const creditsValidator = v.object({
 
 export type Credits = Infer<typeof creditsValidator>;
 
-async function readCredits(
-  ctx: QueryCtx,
-  workspaceId: Id<"workspaces">,
-): Promise<Credits> {
+/** The account as it will be once it has moved to its current period. */
+async function currentAccount(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
   const { account, next } = await readAccount(ctx, workspaceId);
   if (!next && !account) throw new Error("Workspace has no credit account");
-  const now = next
+  return next
     ? {
         plan: next.period.plan,
         balance: next.credits,
         periodEnd: next.period.end,
       }
     : account!;
+}
+
+async function readCredits(
+  ctx: QueryCtx,
+  workspaceId: Id<"workspaces">,
+): Promise<Credits> {
+  const now = await currentAccount(ctx, workspaceId);
   return {
     plan: now.plan,
     balance: now.balance,
@@ -340,13 +361,10 @@ export const getCredits = query({
   },
 });
 
-export const getCreditsInternal = internalQuery({
-  args: scopeArgs,
-  returns: creditsValidator,
-  handler: async (ctx, scope) => {
-    await requireMember(ctx, scope);
-    return await readCredits(ctx, scope.workspaceId);
-  },
+export const getCreditsInternal = readAction({
+  args: {},
+  handler: (ctx, { workspaceId }): Promise<Credits> =>
+    readCredits(ctx, workspaceId),
 });
 
 export const listRecentEntries = query({
