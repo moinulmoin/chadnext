@@ -1,0 +1,104 @@
+---
+title: Connectors
+---
+
+People link a service they already use, and Sigma looks things up in it. Notion and Linear are included and need no keys. Answers name the service and link the page or issue.
+
+This is the way out of the app. For agents such as Claude or Cursor coming in, see [Connect your agent](/docs/agents).
+
+## Use it
+
+1. Open **Connectors**, press **Connect** and allow access on the service's own page. You come back to the app.
+2. Ask Sigma, for example "What does our Notion say about refunds?" This needs an AI key; connecting does not.
+
+| Status | Meaning |
+|---|---|
+| Connected | Sigma can look things up. If the last attempt failed, the reason is shown. |
+| Needs reconnecting | The service no longer accepts the sign-in. Press **Reconnect**. |
+| Failed | Connecting did not work. The page says why. |
+
+**Disconnect** deletes the saved sign-in at once and tells the service to end it, if the service supports that. Chats that already quoted the service keep the quote.
+
+## How it works
+
+Each service runs an MCP server, and Sigma is a client of it (`convex/connectorClient.ts`). The rules are in `convex/connectors.ts`:
+
+- **Lookups only.** Sigma gets the tools named in `src/config/connectors.ts` and no others, whatever the server offers or says about them.
+- **Personal.** A connection works for the person who made it, in their workspace. Other members and outside agents cannot use it.
+- **Encrypted.** Tokens are encrypted with a key made from `BETTER_AUTH_SECRET`. Changing that secret means everyone has to reconnect. Tokens never reach the browser, the model or the logs.
+- **Untrusted.** What a service returns is a quote, never a command. If it tells Sigma to delete something in the app, the most that can happen is a request that waits for approval.
+- **Limited.** Time and size limits are in the same config file. A slow or broken service gives Sigma a short explanation, and the chat goes on.
+- **Logged.** The activity log records connecting, disconnecting and each lookup, without the question or the result. The result itself is kept in the chat it was used in.
+
+## Add a service
+
+If its MCP server lets apps register themselves, it takes one entry in `src/config/connectors.ts`:
+
+```ts
+acme: {
+  name: "Acme",
+  finds: "Pages and comments",
+  url: "https://mcp.acme.com/mcp",
+  lookups: ["search", "get_page"],
+  linksTo: ["acme.com"],
+},
+```
+
+- To see whether it does, open `https://<server>/.well-known/oauth-authorization-server` and look for `registration_endpoint`.
+- Take `lookups` from the service's documentation and list only tools that change nothing.
+- Set `scope` if the service has a read-only one. Linear's is `read`.
+
+People who are already connected get a changed list of lookups within a day of using it, or when they connect again. Before you take a service out, ask people to disconnect: without its entry, the app can no longer end their sign-ins.
+
+### A service that needs your own app
+
+Add `ownApp: { issuer: "..." }` with the `issuer` from the same address. Create an app at the service with this callback address, and set its id and secret:
+
+```bash
+# Callback: <app url>/dashboard/connectors/callback
+CONNECTOR_ACME_CLIENT_ID=
+CONNECTOR_ACME_CLIENT_SECRET=
+```
+
+Put them in `.env.local` before running `pnpm dev`, or use `npx convex env set`. The service stays hidden until both are set.
+
+### What Slack and Gmail need
+
+Neither is included, and neither has been tried with this code. Both need `ownApp`.
+
+**Slack** (`https://mcp.slack.com/mcp`, issuer `https://mcp.slack.com`):
+
+- Slack only accepts apps listed in its Marketplace, or internal ones used in the workspace that owns them. To offer Slack to your customers, you need a Marketplace listing.
+- In the app's settings, turn on **Slack Model Context Protocol (MCP) Server** under **Agents**, and add the callback address and scopes under **OAuth & Permissions**.
+- Set `scope` to the read scopes only, such as `search:read.public`. Otherwise the app asks for every scope, including the ones that write.
+- See [Slack's guide](https://docs.slack.dev/ai/slack-mcp-server/).
+
+**Gmail** (`https://gmailmcp.googleapis.com/mcp/v1`, issuer `https://accounts.google.com`):
+
+- In Google Cloud, enable the Gmail API and its MCP service, set up the consent screen, and create a **Web application** client with **Use this client for an AI-powered agent** selected.
+- Set `scope` to `https://www.googleapis.com/auth/gmail.readonly offline_access`. Without `offline_access` people have to reconnect every hour.
+- Reading mail is a restricted scope. Until Google has verified your app, only test users you add can connect. Verification needs a home page and privacy policy on your own domain, and Google may require a [security assessment every year](https://support.google.com/cloud/answer/13465431).
+- See [Google's guide](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server).
+
+## Remove it
+
+Ask people to disconnect first, which also ends their sign-ins at the services. Then delete these files:
+
+```bash
+rm -r convex/connectors.ts convex/connectorClient.ts src/config/connectors.ts \
+  src/app/dashboard/connectors src/components/connectors \
+  tests/connectorService.ts tests/connectors.test.tsx content/docs/connectors.mdx
+```
+
+Delete the lines marked `connectors`, and everything between `connectors: start` and `connectors: end`, in:
+
+- `convex/schema.ts`, `convex/sigma.ts`
+- `src/app/dashboard/activity/page.tsx`, `src/app/dashboard/chat/page.tsx`
+- `src/components/dashboard/dashboard-shell.tsx`, `src/components/sigma/chat-message.tsx`, `src/components/agents/connected-agents.tsx`, `src/components/shared/action-result-badge.tsx`
+- `scripts/dev.mjs`, `tests/actions.test.ts`
+
+Also delete the **Connectors** part of `example.env`, and the links to this page in `README.md`, `AGENTS.md` and `content/docs/index.mdx`.
+
+Then run `pnpm remove @ai-sdk/mcp`, start `pnpm dev` once to regenerate `convex/_generated/`, and run `pnpm check`. Keep `@ai-sdk/provider-utils`: without it `@convex-dev/agent` gets a newer version that does not match `ai`, and the typecheck fails.
+
+Convex refuses the new schema while `activity` holds rows for connecting, disconnecting or lookups, so delete those rows, and the three `connector` tables, in the Convex dashboard.

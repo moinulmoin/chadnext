@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link"; // connectors
 import { convexQuery } from "@convex-dev/react-query";
 import { useQuery } from "@tanstack/react-query";
 import { useAction, useMutation } from "convex/react";
@@ -186,6 +187,15 @@ export function ConnectedAgents() {
           Agents and scripts that can use {siteConfig.name} for you. Disconnecting
           one works at once, and cancels what it is waiting for you to approve.
         </p>
+        {/* connectors: start */}
+        <p className="text-sm text-muted-foreground">
+          To let Sigma look things up in a service you use, see{" "}
+          <Link href="/dashboard/connectors" className="underline underline-offset-4">
+            Connectors
+          </Link>
+          .
+        </p>
+        {/* connectors: end */}
       </div>
 
       {!data ? (

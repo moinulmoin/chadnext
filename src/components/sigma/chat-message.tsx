@@ -3,6 +3,7 @@
 import { AlertTriangle, Ban, CheckCircle2, Clock, Loader2, Wrench } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 
+import { LookupCard, lookupService } from "@/components/connectors/lookup-card"; // connectors
 import { FilePassages } from "@/components/files/file-passages"; // file-chat
 import { RunStatusBadge } from "@/components/shared/run-status-badge";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +22,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
+import type { Lookup } from "../../../convex/connectors"; // connectors
 import type { FileSearch } from "../../../convex/files"; // file-chat
 
 /**
@@ -218,6 +220,18 @@ function ToolPartView({ part }: { part: MessagePartLike }) {
     if (passages) return <FilePassages passages={passages} />;
   }
   // file-chat: end
+  // connectors: start
+  const service = lookupService(toolName);
+  if (service) {
+    return (
+      <LookupCard
+        service={service}
+        output={part.output as Lookup | undefined}
+        failed={part.state === "output-error"}
+      />
+    );
+  }
+  // connectors: end
   return (
     <ToolCard
       toolName={toolName}

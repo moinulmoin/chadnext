@@ -6,8 +6,8 @@ import { requireWorkspace } from "./access";
 import { activityFields } from "./schema";
 
 /**
- * The workspace's activity log. Entries are written by convex/actions.ts and
- * convex/approvals.ts, only ever added, and never hold prompts or outputs.
+ * The workspace's activity log. Entries are written by convex/actions.ts,
+ * convex/approvals.ts and convex/connectors.ts, only ever added, and never hold prompts or outputs.
  */
 export const list = query({
   args: { paginationOpts: paginationOptsValidator },

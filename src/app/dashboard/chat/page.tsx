@@ -337,6 +337,12 @@ function SigmaChat() {
           <Link href="/dashboard/settings" className="underline underline-offset-4">
             What Sigma knows
           </Link>
+          {/* connectors: start */}
+          {" · "}
+          <Link href="/dashboard/connectors" className="underline underline-offset-4">
+            Connectors
+          </Link>
+          {/* connectors: end */}
         </p>
       </section>
     </div>

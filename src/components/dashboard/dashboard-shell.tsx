@@ -7,6 +7,7 @@ import { convexQuery } from "@convex-dev/react-query";
 import { useQuery } from "@tanstack/react-query";
 import {
   Bot,
+  Cable, // connectors
   CreditCard,
   FileText, // file-chat
   History,
@@ -43,6 +44,7 @@ import { agentAccess } from "@/config/agents"; // agent-access
 const navigationItems = [
   { href: "/dashboard/runs", label: "Runs", icon: Zap },
   { href: "/dashboard/files", label: "Files", icon: FileText }, // file-chat
+  { href: "/dashboard/connectors", label: "Connectors", icon: Cable }, // connectors
   { href: "/dashboard/approvals", label: "Approvals", icon: ShieldCheck },
   { href: "/dashboard/activity", label: "Activity", icon: History },
   ...(agentAccess.enabled // agent-access

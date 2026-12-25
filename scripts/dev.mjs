@@ -222,7 +222,12 @@ function configureDeployment() {
     log(`Generated BETTER_AUTH_SECRET in ${ENV_FILE}`);
   }
   const wanted = Object.fromEntries(
-    CONVEX_VARS.filter((name) => env[name]).map((name) => [name, env[name]]),
+    [
+      ...CONVEX_VARS,
+      ...Object.keys(env).filter((name) => name.startsWith("CONNECTOR_")), // connectors
+    ]
+      .filter((name) => env[name])
+      .map((name) => [name, env[name]]),
   );
   if (usesAnonymousDeployment(env)) wanted.LOCAL_SIGN_IN_CODES = "true";
 
