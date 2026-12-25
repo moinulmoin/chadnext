@@ -13,11 +13,12 @@ import { requireActionCtx } from "@convex-dev/better-auth/utils";
 import { betterAuth, type BetterAuthOptions } from "better-auth/minimal";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins";
-import { query } from "./_generated/server";
+import { query, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import authConfig from "./auth.config";
 import { EMAIL_NOT_CONFIGURED, emailDelivery, githubCredentials } from "./signIn";
+import { createPersonalWorkspace } from "./workspaces";
 
 const siteUrl =
   process.env.BETTER_AUTH_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
@@ -40,7 +41,11 @@ type ComponentUser = {
 };
 
 /** Upsert the app `users` row from a component user doc (idempotent). */
-async function upsertAppUser(db: any, user: ComponentUser): Promise<void> {
+async function upsertAppUser(
+  ctx: MutationCtx,
+  user: ComponentUser,
+): Promise<void> {
+  const { db } = ctx;
   const now = Date.now();
   const existing = await db
     .query("users")
@@ -58,7 +63,7 @@ async function upsertAppUser(db: any, user: ComponentUser): Promise<void> {
     });
     return;
   }
-  await db.insert("users", {
+  const userId = await db.insert("users", {
     name: user.name ?? "",
     email: user.email,
     emailVerified: user.emailVerified ?? false,
@@ -66,6 +71,7 @@ async function upsertAppUser(db: any, user: ComponentUser): Promise<void> {
     createdAt: now,
     updatedAt: now,
   });
+  await createPersonalWorkspace(ctx, { userId, name: user.name ?? "" });
 }
 
 export const authComponent = createClient<any>(components.betterAuth, {
@@ -74,10 +80,10 @@ export const authComponent = createClient<any>(components.betterAuth, {
   triggers: {
     user: {
       onCreate: async (ctx, user) => {
-        await upsertAppUser(ctx.db, user as ComponentUser);
+        await upsertAppUser(ctx, user as ComponentUser);
       },
       onUpdate: async (ctx, user) => {
-        await upsertAppUser(ctx.db, user as ComponentUser);
+        await upsertAppUser(ctx, user as ComponentUser);
       },
     },
   },

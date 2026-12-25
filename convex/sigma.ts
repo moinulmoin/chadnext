@@ -6,7 +6,6 @@ import {
   Agent,
   abortStream,
   createTool,
-  getThreadMetadata,
   listMessages,
   listUIMessages,
   mockModel,
@@ -19,12 +18,13 @@ import { paginationOptsValidator } from "convex/server";
 import { ConvexError, type GenericId, v } from "convex/values";
 import { z } from "zod";
 
+import { subscriptionPlans } from "../src/config/subscription";
 import { components, internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
-import { action, internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { action, internalAction, internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
+import { isMember, requireViewer, requireWorkspace, scopeArgs, type Scope } from "./access";
 import { aiProvider, defaultModelId, resolveLanguageModel } from "./aiConfig";
-import { authComponent } from "./auth";
-import { FREE_RUNS_PER_DAY } from "./limits";
+import type { Credits } from "./credits";
 import { limiter, sigmaChatLimitName, SIGMA_CHAT_LIMITS } from "./rateLimiter";
 
 /**
@@ -44,7 +44,7 @@ import { limiter, sigmaChatLimitName, SIGMA_CHAT_LIMITS } from "./rateLimiter";
  *      side-effects: the runs mutations are simply never invoked.
  */
 
-const SIGMA_INSTRUCTIONS = `You are Sigma, the in-app assistant for this SaaS. You can see and act on the signed-in user's own data only. Answer briefly and helpfully. Use your tools for anything factual about the user's runs, stats, or plan — never guess. For any action that creates, retries, or deletes data, you MUST call the matching tool, which requires user approval.`;
+const SIGMA_INSTRUCTIONS = `You are Sigma, the in-app assistant for this SaaS. You can see and act on data in the signed-in user's workspace only. Answer briefly and helpfully. Use your tools for anything factual about the user's runs, stats, plan or credits — never guess. Creating or retrying a run uses credits; if there are not enough, pass on the reason and point to the Billing page. For any action that creates, retries, or deletes data, you MUST call the matching tool, which requires user approval.`;
 
 const MAX_LIST_RUNS = 10;
 
@@ -52,50 +52,53 @@ const MAX_LIST_RUNS = 10;
 // Identity + ownership helpers
 // ---------------------------------------------------------------------------
 
-/** Resolve the signed-in app user in query/mutation contexts. */
-async function requireViewer(ctx: unknown): Promise<GenericId<"users">> {
-  const authUser = await authComponent.safeGetAuthUser(ctx as any);
-  if (!authUser) {
-    throw new ConvexError("Unauthorized");
-  }
-  const user = await (ctx as { db: any }).db
-    .query("users")
-    .withIndex("by_email", (q: any) => q.eq("email", authUser.email))
-    .first();
-  if (!user) {
-    throw new ConvexError("Unauthorized");
-  }
-  return user._id as GenericId<"users">;
-}
+/** The thread's workspace, if this user owns the thread and is still a member. */
+export const getThreadScope = internalQuery({
+  args: { threadId: v.string(), userId: v.id("users") },
+  returns: v.union(v.object(scopeArgs), v.null()),
+  handler: async (ctx, { threadId, userId }): Promise<Scope | null> => {
+    const thread = await ctx.db
+      .query("sigmaThreads")
+      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+      .unique();
+    if (!thread || thread.userId !== userId) return null;
+    const scope = { workspaceId: thread.workspaceId, userId };
+    return (await isMember(ctx, scope)) ? scope : null;
+  },
+});
 
-/** Resolve the signed-in app user in action contexts (auth flows through). */
-async function requireViewerInAction(ctx: any): Promise<GenericId<"users">> {
-  const userId = await ctx.runQuery(internal.users.getUserIdInternal, {});
-  if (!userId) {
-    throw new ConvexError("Unauthorized");
-  }
-  return userId as GenericId<"users">;
-}
-
-/** Every thread access verifies the thread belongs to the viewer. */
-async function assertThreadOwner(
-  ctx: unknown,
-  viewer: GenericId<"users">,
+/** Every thread access goes through here, in any kind of function. */
+async function requireThread(
+  ctx: Pick<QueryCtx, "runQuery">,
+  userId: Id<"users">,
   threadId: string,
-) {
-  let threadDoc: { userId?: string } | null;
-  try {
-    // getThreadMetadata THROWS (never returns null) on a bad/unreachable id.
-    threadDoc = await getThreadMetadata(ctx as any, components.agent, {
-      threadId,
-    });
-  } catch {
+): Promise<Scope> {
+  const scope: Scope | null = await ctx.runQuery(internal.sigma.getThreadScope, {
+    threadId,
+    userId,
+  });
+  if (!scope) {
     throw new ConvexError("Thread not found");
   }
-  if (!threadDoc || threadDoc.userId !== viewer) {
-    throw new ConvexError("Thread not found");
+  return scope;
+}
+
+/** The user and workspace a tool call acts for. */
+async function toolScope(ctx: {
+  userId?: string;
+  threadId?: string;
+  runQuery: QueryCtx["runQuery"];
+}): Promise<Scope> {
+  if (!ctx.userId || !ctx.threadId) throw new Error("No user context");
+  return await requireThread(ctx, ctx.userId as Id<"users">, ctx.threadId);
+}
+
+/** ConvexErrors carry their text in `data`; Sigma has to be able to say it. */
+function errorText(error: unknown): string {
+  if (error instanceof ConvexError) {
+    return typeof error.data === "string" ? error.data : error.data.message;
   }
-  return threadDoc;
+  return error instanceof Error ? error.message : "unknown error";
 }
 
 // ---------------------------------------------------------------------------
@@ -106,6 +109,7 @@ async function assertThreadOwner(
 type ApprovalRecord = {
   _id: GenericId<"approvals">;
   _creationTime: number;
+  workspaceId: GenericId<"workspaces">;
   userId: GenericId<"users">;
   threadId: string;
   toolCallId: string;
@@ -119,6 +123,7 @@ type ApprovalRecord = {
 const approvalRecordValidator = v.object({
   _id: v.id("approvals"),
   _creationTime: v.number(),
+  workspaceId: v.id("workspaces"),
   userId: v.id("users"),
   threadId: v.string(),
   toolCallId: v.string(),
@@ -152,7 +157,15 @@ export const recordPendingApproval = internalMutation({
     if (existing) {
       return existing._id;
     }
+    const thread = await ctx.db
+      .query("sigmaThreads")
+      .withIndex("by_threadId", (q) => q.eq("threadId", args.threadId))
+      .unique();
+    if (!thread) {
+      throw new ConvexError("Thread not found");
+    }
     return await ctx.db.insert("approvals", {
+      workspaceId: thread.workspaceId,
       userId: args.userId,
       threadId: args.threadId,
       toolCallId: args.toolCallId,
@@ -187,8 +200,8 @@ export const listPendingApprovals = query({
     }),
   ),
   handler: async (ctx, args) => {
-    const viewer = await requireViewer(ctx);
-    await assertThreadOwner(ctx, viewer, args.threadId);
+    const { _id: viewer } = await requireViewer(ctx);
+    await requireThread(ctx, viewer, args.threadId);
     const records = await ctx.db
       .query("approvals")
       .withIndex("by_thread", (q: any) => q.eq("threadId", args.threadId))
@@ -269,8 +282,8 @@ export const approveToolCall = mutation({
   args: { threadId: v.string(), approvalId: v.id("approvals") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const viewer = await requireViewer(ctx);
-    await assertThreadOwner(ctx, viewer, args.threadId);
+    const { _id: viewer } = await requireViewer(ctx);
+    await requireThread(ctx, viewer, args.threadId);
 
     const record = await ctx.db.get(args.approvalId);
     if (!record || record.userId !== viewer || record.threadId !== args.threadId) {
@@ -321,8 +334,8 @@ export const denyToolCall = mutation({
   args: { threadId: v.string(), approvalId: v.id("approvals") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const viewer = await requireViewer(ctx);
-    await assertThreadOwner(ctx, viewer, args.threadId);
+    const { _id: viewer } = await requireViewer(ctx);
+    await requireThread(ctx, viewer, args.threadId);
 
     const record = await ctx.db.get(args.approvalId);
     if (!record || record.userId !== viewer || record.threadId !== args.threadId) {
@@ -388,13 +401,18 @@ export const executeApprovedTool = internalAction({
     if (approval.status !== "approved") return null;
 
     const parsed = JSON.parse(approval.args) as Record<string, unknown>;
+    const scope: Scope = {
+      workspaceId: approval.workspaceId,
+      userId: approval.userId,
+    };
     let resultText: string;
     let succeeded = false;
     try {
       if (approval.toolName === "createRun") {
         const runId = await ctx.runMutation(internal.runs.createRunInternal, {
-          userId: approval.userId,
+          ...scope,
           instruction: String(parsed.instruction ?? ""),
+          requestId: approval.toolCallId,
         });
         // Process without a client trigger; the queued→running claim makes
         // this safe to race with any other dispatcher.
@@ -405,14 +423,14 @@ export const executeApprovedTool = internalAction({
         succeeded = true;
       } else if (approval.toolName === "retryRun") {
         await ctx.runMutation(internal.runs.retryRunInternal, {
-          userId: approval.userId,
+          ...scope,
           runId: String(parsed.runId ?? "") as GenericId<"runs">,
         });
         resultText = "Run re-queued for retry.";
         succeeded = true;
       } else if (approval.toolName === "deleteRun") {
         await ctx.runMutation(internal.runs.deleteRunInternal, {
-          userId: approval.userId,
+          ...scope,
           runId: String(parsed.runId ?? "") as GenericId<"runs">,
         });
         resultText = "Run deleted.";
@@ -422,9 +440,7 @@ export const executeApprovedTool = internalAction({
         succeeded = true;
       }
     } catch (error) {
-      resultText = `The approved action failed: ${
-        error instanceof Error ? error.message : "unknown error"
-      }`;
+      resultText = `The approved action failed: ${errorText(error)}`;
     }
 
     if (succeeded) {
@@ -482,7 +498,7 @@ export const continueConversation = internalAction({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await assertThreadOwner(ctx, args.userId, args.threadId);
+    await requireThread(ctx, args.userId, args.threadId);
     const { thread } = await sigma.continueThread(ctx, {
       threadId: args.threadId,
       userId: args.userId,
@@ -522,9 +538,8 @@ const listRunsTool = createTool({
     limit: z.number().int().min(1).max(MAX_LIST_RUNS).default(5),
   }),
   execute: async (ctx, args): Promise<{ runs: ReturnType<typeof summarizeRun>[] }> => {
-    if (!ctx.userId) throw new Error("No user context");
     const runs = await ctx.runQuery(internal.runs.listRecentInternal, {
-      userId: ctx.userId as GenericId<"users">,
+      ...(await toolScope(ctx)),
       limit: args.limit ?? 5,
     });
     return { runs: runs.map(summarizeRun) };
@@ -538,11 +553,11 @@ const getRunTool = createTool({
     | { run: null; note: string }
     | { run: ReturnType<typeof summarizeRun> & { output: string | null } }
   > => {
-    if (!ctx.userId) throw new Error("No user context");
+    const { workspaceId } = await toolScope(ctx);
     const run = await ctx.runQuery(internal.runs.getRunInternal, {
       runId: args.runId as GenericId<"runs">,
     });
-    if (!run || run.userId !== ctx.userId) {
+    if (!run || run.workspaceId !== workspaceId) {
       return { run: null, note: "Run not found in your data." };
     }
     return { run: { ...summarizeRun(run), output: run.output ?? null } };
@@ -554,42 +569,35 @@ const getDashboardStatsTool = createTool({
     "Get the user's dashboard stats: total runs, runs today, tokens this month.",
   inputSchema: z.object({}),
   execute: async (ctx): Promise<RunStats> => {
-    if (!ctx.userId) throw new Error("No user context");
-    return await ctx.runQuery(internal.runs.getStatsInternal, {
-      userId: ctx.userId as GenericId<"users">,
-    });
+    return await ctx.runQuery(
+      internal.runs.getStatsInternal,
+      await toolScope(ctx),
+    );
   },
 });
 
 const getSubscriptionStatusTool = createTool({
   description:
-    "Get the user's plan and usage: current plan, runs used today vs the free daily limit, tokens this month.",
+    "Get the plan and usage: current plan, credits left, what a run costs, when credits renew, tokens this month.",
   inputSchema: z.object({}),
   execute: async (ctx): Promise<
-    RunStats & {
-      plan: "free" | "pro";
-      freeRunsPerDay: number | null;
-      note: string;
-    }
+    RunStats &
+      Omit<Credits, "renewsAt"> & { creditsRenewOn: string | null; note: string }
   > => {
-    if (!ctx.userId) throw new Error("No user context");
-    const userId = ctx.userId as GenericId<"users">;
-    const stats: RunStats = await ctx.runQuery(internal.runs.getStatsInternal, {
-      userId,
-    });
-    const plan: "free" | "pro" = await ctx.runQuery(internal.billing.getUserPlanInternal, {
-      userId,
-    });
+    const scope = await toolScope(ctx);
+    const stats: RunStats = await ctx.runQuery(
+      internal.runs.getStatsInternal,
+      scope,
+    );
+    const { renewsAt, ...credits }: Credits = await ctx.runQuery(
+      internal.credits.getCreditsInternal,
+      scope,
+    );
     return {
-      plan,
-      runsToday: stats.runsToday,
-      freeRunsPerDay: plan === "pro" ? null : FREE_RUNS_PER_DAY,
-      totalRuns: stats.totalRuns,
-      tokensThisMonth: stats.tokensThisMonth,
-      note:
-        plan === "pro"
-          ? "Pro plan: unlimited runs."
-          : "Pro upgrades are managed in Billing.",
+      ...stats,
+      ...credits,
+      creditsRenewOn: renewsAt === null ? null : new Date(renewsAt).toISOString(),
+      note: "Plan changes are managed on the Billing page.",
     };
   },
 });
@@ -627,10 +635,15 @@ const createRunTool = createTool({
       options.toolCallId,
       "createRun",
     );
-    const runId = await ctx.runMutation(internal.runs.createRunInternal, {
-      userId: ctx.userId as GenericId<"users">,
-      instruction: args.instruction,
-    });
+    const runId: Id<"runs"> = await ctx
+      .runMutation(internal.runs.createRunInternal, {
+        ...(await toolScope(ctx)),
+        instruction: args.instruction,
+        requestId: options.toolCallId,
+      })
+      .catch((error: unknown) => {
+        throw new Error(errorText(error));
+      });
     // Schedule processing (no browser around to trigger it) and spend the
     // approval — the CAS claim in processRunInternal makes races harmless.
     await ctx.scheduler.runAfter(0, internal.runs.processRunInternal, {
@@ -657,10 +670,14 @@ const retryRunTool = createTool({
       options.toolCallId,
       "retryRun",
     );
-    await ctx.runMutation(internal.runs.retryRunInternal, {
-      userId: ctx.userId as GenericId<"users">,
-      runId: args.runId as GenericId<"runs">,
-    });
+    await ctx
+      .runMutation(internal.runs.retryRunInternal, {
+        ...(await toolScope(ctx)),
+        runId: args.runId as GenericId<"runs">,
+      })
+      .catch((error: unknown) => {
+        throw new Error(errorText(error));
+      });
     await ctx.runMutation(internal.sigma.markApprovalConsumed, {
       toolCallId: options.toolCallId,
     });
@@ -683,7 +700,7 @@ const deleteRunTool = createTool({
       "deleteRun",
     );
     await ctx.runMutation(internal.runs.deleteRunInternal, {
-      userId: ctx.userId as GenericId<"users">,
+      ...(await toolScope(ctx)),
       runId: args.runId as GenericId<"runs">,
     });
     await ctx.runMutation(internal.sigma.markApprovalConsumed, {
@@ -731,11 +748,12 @@ export const createThread = mutation({
   args: { title: v.optional(v.string()) },
   returns: v.string(),
   handler: async (ctx, args) => {
-    const viewer = await requireViewer(ctx);
+    const scope = await requireWorkspace(ctx);
     const { threadId } = await sigma.createThread(ctx, {
-      userId: viewer,
+      userId: scope.userId,
       title: args.title,
     });
+    await ctx.db.insert("sigmaThreads", { threadId, ...scope });
     return threadId;
   },
 });
@@ -743,7 +761,7 @@ export const createThread = mutation({
 export const listThreads = query({
   args: { paginationOpts: paginationOptsValidator },
   handler: async (ctx, args) => {
-    const viewer = await requireViewer(ctx);
+    const { _id: viewer } = await requireViewer(ctx);
     return await ctx.runQuery(components.agent.threads.listThreadsByUserId, {
       userId: viewer,
       order: "desc",
@@ -764,8 +782,8 @@ export const listThreadMessages = query({
     streamArgs: vStreamArgs,
   },
   handler: async (ctx, args) => {
-    const viewer = await requireViewer(ctx);
-    await assertThreadOwner(ctx, viewer, args.threadId);
+    const { _id: viewer } = await requireViewer(ctx);
+    await requireThread(ctx, viewer, args.threadId);
     const paginated = await listUIMessages(ctx, components.agent, {
       threadId: args.threadId,
       paginationOpts: args.paginationOpts,
@@ -779,8 +797,8 @@ export const stopStream = mutation({
   args: { threadId: v.string(), order: v.number() },
   returns: v.boolean(),
   handler: async (ctx, args) => {
-    const viewer = await requireViewer(ctx);
-    await assertThreadOwner(ctx, viewer, args.threadId);
+    const { _id: viewer } = await requireViewer(ctx);
+    await requireThread(ctx, viewer, args.threadId);
     return await abortStream(ctx, components.agent, {
       threadId: args.threadId,
       order: args.order,
@@ -803,10 +821,12 @@ export const listMemories = query({
     }),
   ),
   handler: async (ctx) => {
-    const viewer = await requireViewer(ctx);
+    const scope = await requireWorkspace(ctx);
     const memories = await ctx.db
       .query("sigmaMemories")
-      .withIndex("by_userId", (q: any) => q.eq("userId", viewer))
+      .withIndex("by_workspaceId_and_userId", (q) =>
+        q.eq("workspaceId", scope.workspaceId).eq("userId", scope.userId),
+      )
       .collect();
     return memories
       .sort((a: any, b: any) => b.createdAt - a.createdAt)
@@ -822,9 +842,13 @@ export const deleteMemory = mutation({
   args: { memoryId: v.id("sigmaMemories") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const viewer = await requireViewer(ctx);
+    const { _id: viewer } = await requireViewer(ctx);
     const memory = await ctx.db.get(args.memoryId);
-    if (!memory || memory.userId !== viewer) {
+    if (
+      !memory ||
+      memory.userId !== viewer ||
+      !(await isMember(ctx, { workspaceId: memory.workspaceId, userId: viewer }))
+    ) {
       throw new ConvexError("Memory not found");
     }
     await ctx.db.delete(args.memoryId);
@@ -833,19 +857,22 @@ export const deleteMemory = mutation({
 });
 
 export const recordMemoryInternal = internalMutation({
-  args: { userId: v.id("users"), content: v.string() },
+  args: { ...scopeArgs, content: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const content = args.content.trim().slice(0, 200);
     if (!content) return null;
     const existing = await ctx.db
       .query("sigmaMemories")
-      .withIndex("by_userId", (q: any) => q.eq("userId", args.userId))
+      .withIndex("by_workspaceId_and_userId", (q) =>
+        q.eq("workspaceId", args.workspaceId).eq("userId", args.userId),
+      )
       .collect();
     if (existing.some((memory: any) => memory.content === content)) {
       return null;
     }
     await ctx.db.insert("sigmaMemories", {
+      workspaceId: args.workspaceId,
       userId: args.userId,
       content,
       createdAt: Date.now(),
@@ -855,12 +882,14 @@ export const recordMemoryInternal = internalMutation({
 });
 
 export const listMemoriesInternal = internalQuery({
-  args: { userId: v.id("users") },
+  args: scopeArgs,
   returns: v.array(v.string()),
   handler: async (ctx, args) => {
     const memories = await ctx.db
       .query("sigmaMemories")
-      .withIndex("by_userId", (q: any) => q.eq("userId", args.userId))
+      .withIndex("by_workspaceId_and_userId", (q) =>
+        q.eq("workspaceId", args.workspaceId).eq("userId", args.userId),
+      )
       .collect();
     return memories
       .sort((a: any, b: any) => b.createdAt - a.createdAt)
@@ -894,11 +923,11 @@ function extractMemoryFact(prompt: string): string | null {
 
 async function instructionsWithMemories(
   ctx: any,
-  viewer: GenericId<"users">,
+  scope: Scope,
 ): Promise<string> {
   const memories: string[] = await ctx.runQuery(
     internal.sigma.listMemoriesInternal,
-    { userId: viewer },
+    scope,
   );
   if (!memories.length) return SIGMA_INSTRUCTIONS;
   return `${SIGMA_INSTRUCTIONS}\n\nWhat you know about the user (use naturally, don't recite):\n${memories
@@ -906,19 +935,8 @@ async function instructionsWithMemories(
     .join("\n")}`;
 }
 
-function mockReplyForStats(
-  stats: {
-    totalRuns: number;
-    runsToday: number;
-    tokensThisMonth: number;
-  },
-  plan: "free" | "pro",
-): string {
-  const runsLine =
-    plan === "pro"
-      ? `- **Runs today:** ${stats.runsToday} (Pro: unlimited)`
-      : `- **Runs today:** ${stats.runsToday} (free limit: ${FREE_RUNS_PER_DAY}/day)`;
-  return `Here are your current stats:\n\n- **Plan:** ${plan === "pro" ? "Pro" : "Free"}\n${runsLine}\n- **Tokens this month:** ${stats.tokensThisMonth.toLocaleString()}\n\n_Live model responses are disabled — ChadNext is running in demo mode._`;
+function mockReplyForStats(stats: RunStats, credits: Credits): string {
+  return `Here are your current stats:\n\n- **Plan:** ${subscriptionPlans[credits.plan].name}\n- **Credits left:** ${credits.balance.toLocaleString("en-US")} of ${credits.allowance.toLocaleString("en-US")}\n- **Runs today:** ${stats.runsToday}\n- **Tokens this month:** ${stats.tokensThisMonth.toLocaleString("en-US")}\n\n_Live model responses are disabled — ChadNext is running in demo mode._`;
 }
 
 function mockReplyForRuns(runs: any[]): string {
@@ -937,7 +955,7 @@ function mockReplyForRuns(runs: any[]): string {
 /** Deterministic no-key responder: still exercises the read tools. */
 async function mockRespond(
   ctx: any,
-  viewer: GenericId<"users">,
+  scope: Scope,
   threadId: string,
   prompt: string,
 ): Promise<null> {
@@ -948,24 +966,21 @@ async function mockRespond(
     const afterAbout = prompt.split(/\babout\b/i)[1]?.trim();
     const draftedInstruction = (afterAbout || prompt).slice(0, 2000);
     await ctx.runMutation(internal.sigma.recordPendingApproval, {
-      userId: viewer,
+      userId: scope.userId,
       threadId,
       toolCallId: `mock-${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
       toolName: "createRun",
       args: JSON.stringify({ instruction: draftedInstruction }),
     });
     reply = `I've drafted a run for you:\n\n> ${draftedInstruction}\n\nApprove it below and I'll create it. (Demo mode: live model responses are disabled, but the Confirm Gate still applies.)`;
-  } else if (/\b(stat|usage|how many|token|plan)\b/.test(lowered)) {
-    const stats = await ctx.runQuery(internal.runs.getStatsInternal, {
-      userId: viewer,
-    });
-    const plan = await ctx.runQuery(internal.billing.getUserPlanInternal, {
-      userId: viewer,
-    });
-    reply = mockReplyForStats(stats, plan);
+  } else if (/\b(stat|usage|how many|token|plan|credits?)\b/.test(lowered)) {
+    reply = mockReplyForStats(
+      await ctx.runQuery(internal.runs.getStatsInternal, scope),
+      await ctx.runQuery(internal.credits.getCreditsInternal, scope),
+    );
   } else if (/\b(list|show|recent|runs?)\b/.test(lowered)) {
     const runs = await ctx.runQuery(internal.runs.listRecentInternal, {
-      userId: viewer,
+      ...scope,
       limit: 5,
     });
     reply = mockReplyForRuns(runs);
@@ -975,7 +990,7 @@ async function mockRespond(
 
   await saveMessages(ctx, components.agent, {
     threadId,
-    userId: viewer,
+    userId: scope.userId,
     messages: [
       { role: "user", content: prompt },
       { role: "assistant", content: reply },
@@ -988,8 +1003,11 @@ export const sendMessage = action({
   args: { threadId: v.string(), prompt: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const viewer = await requireViewerInAction(ctx);
-    await assertThreadOwner(ctx, viewer, args.threadId);
+    const { userId: viewer }: Scope = await ctx.runQuery(
+      internal.access.currentScope,
+      {},
+    );
+    const scope = await requireThread(ctx, viewer, args.threadId);
 
     const prompt = args.prompt.trim();
     if (!prompt) throw new ConvexError("Message cannot be empty.");
@@ -997,11 +1015,10 @@ export const sendMessage = action({
       throw new ConvexError("Message is too long (max 4000 characters).");
     }
 
-    // Plan-based rate limit (free: 20/hour, pro: 200/hour), branched by
-    // plan at send time. Friendly, surfaced in the UI.
-    const plan: "free" | "pro" = await ctx.runQuery(
-      internal.billing.getUserPlanInternal,
-      { userId: viewer },
+    // Plan-based rate limit, branched by plan at send time. Friendly, surfaced in the UI.
+    const { plan }: Credits = await ctx.runQuery(
+      internal.credits.getCreditsInternal,
+      scope,
     );
     const status = await limiter.limit(ctx, sigmaChatLimitName(plan), {
       key: viewer,
@@ -1012,20 +1029,20 @@ export const sendMessage = action({
         `You've reached the Sigma limit of ${SIGMA_CHAT_LIMITS[plan]} messages per hour. ` +
           (plan === "pro"
             ? "Your window resets soon."
-            : "Upgrade to Pro on the Billing page for 200 messages per hour."),
+            : `Upgrade to Pro on the Billing page for ${SIGMA_CHAT_LIMITS.pro} messages per hour.`),
       );
     }
 
     const fact = extractMemoryFact(prompt);
     if (fact) {
       await ctx.runMutation(internal.sigma.recordMemoryInternal, {
-        userId: viewer,
+        ...scope,
         content: fact,
       });
     }
 
     if (aiProvider() === "mock") {
-      return await mockRespond(ctx, viewer, args.threadId, prompt);
+      return await mockRespond(ctx, scope, args.threadId, prompt);
     }
 
     const { thread } = await sigma.continueThread(ctx, {
@@ -1035,7 +1052,7 @@ export const sendMessage = action({
     await thread.streamText(
       {
         prompt,
-        instructions: await instructionsWithMemories(ctx, viewer),
+        instructions: await instructionsWithMemories(ctx, scope),
       },
       { saveStreamDeltas: true },
     );

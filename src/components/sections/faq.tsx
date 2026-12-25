@@ -5,6 +5,9 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
+import { creditCosts, subscriptionPlans } from "@/config/subscription";
+
+const { free, pro } = subscriptionPlans;
 
 const faqs = [
   {
@@ -13,7 +16,7 @@ const faqs = [
   },
   {
     question: "What can Sigma actually do?",
-    answer: "Sigma is scoped to the signed-in user's data. It answers questions about runs and usage, and it can act — creating, retrying, or deleting runs — but every write pauses at the Confirm Gate until you approve it. Deny, and nothing changes. It also remembers your preferences, and you can inspect them in Settings.",
+    answer: "Sigma is scoped to the signed-in user's workspace. It answers questions about runs and usage, and it can act — creating, retrying, or deleting runs — but every write pauses at the Confirm Gate until you approve it. Deny, and nothing changes. It also remembers your preferences, and you can inspect them in Settings.",
   },
   {
     question: "Can my AI coding agent build on it?",
@@ -25,7 +28,7 @@ const faqs = [
   },
   {
     question: "What are the plan limits?",
-    answer: "Free includes 10 runs per day and 20 Sigma messages per hour. Pro unlocks unlimited runs and 200 messages per hour. Both tiers are fixed monthly prices — usage is metered for display, never billed.",
+    answer: `Free includes ${free.credits} credits a month and ${free.sigmaMessagesPerHour} Sigma messages per hour. Pro includes ${pro.credits.toLocaleString("en-US")} credits and ${pro.sigmaMessagesPerHour} messages per hour. A run costs ${creditCosts.run} credit. When credits run out, runs stop until they renew or you upgrade — there are no overage charges.`,
   },
   {
     question: "How do I deploy it?",

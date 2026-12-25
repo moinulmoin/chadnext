@@ -8,19 +8,22 @@
  * @module
  */
 
+import type * as access from "../access.js";
 import type * as aiConfig from "../aiConfig.js";
 import type * as auth from "../auth.js";
 import type * as billing from "../billing.js";
+import type * as credits from "../credits.js";
 import type * as crons from "../crons.js";
 import type * as email from "../email.js";
 import type * as http from "../http.js";
-import type * as limits from "../limits.js";
+import type * as polarWebhook from "../polarWebhook.js";
 import type * as rateLimiter from "../rateLimiter.js";
 import type * as runs from "../runs.js";
 import type * as seed from "../seed.js";
 import type * as sigma from "../sigma.js";
 import type * as signIn from "../signIn.js";
 import type * as users from "../users.js";
+import type * as workspaces from "../workspaces.js";
 
 import type {
   ApiFromModules,
@@ -29,19 +32,22 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  access: typeof access;
   aiConfig: typeof aiConfig;
   auth: typeof auth;
   billing: typeof billing;
+  credits: typeof credits;
   crons: typeof crons;
   email: typeof email;
   http: typeof http;
-  limits: typeof limits;
+  polarWebhook: typeof polarWebhook;
   rateLimiter: typeof rateLimiter;
   runs: typeof runs;
   seed: typeof seed;
   sigma: typeof sigma;
   signIn: typeof signIn;
   users: typeof users;
+  workspaces: typeof workspaces;
 }>;
 
 /**

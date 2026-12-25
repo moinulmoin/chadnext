@@ -7,28 +7,27 @@ import { api } from "../../../convex/_generated/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { subscriptionPlans } from "@/config/subscription";
 
-const FREE_RUNS_PER_DAY = subscriptionPlans.free.maxRunsPerDay;
-
 export function RunStatsCards() {
   const { data } = useQuery(convexQuery(api.runs.getStats, {}));
-  const { data: subscription } = useQuery(
-    convexQuery(api.billing.getUserSubscription, {}),
-  );
+  const { data: credits } = useQuery(convexQuery(api.credits.getCredits, {}));
 
   const stats = data ?? { totalRuns: 0, runsToday: 0, tokensThisMonth: 0 };
-  const isPro = subscription?.plan === "pro";
 
   return (
     <div className="grid gap-4 md:grid-cols-3">
       <Card>
         <CardHeader>
-          <CardDescription>Total Runs</CardDescription>
+          <CardDescription>Credits Left</CardDescription>
           <CardTitle className="text-3xl tabular-nums">
-            {stats.totalRuns.toLocaleString()}
+            {credits ? credits.balance.toLocaleString("en-US") : "—"}
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-xs text-muted-foreground">All time</p>
+          <p className="text-xs text-muted-foreground">
+            {credits
+              ? `of ${credits.allowance.toLocaleString("en-US")} on the ${subscriptionPlans[credits.plan].name} plan`
+              : "Loading…"}
+          </p>
         </CardContent>
       </Card>
       <Card>
@@ -40,9 +39,7 @@ export function RunStatsCards() {
         </CardHeader>
         <CardContent>
           <p className="text-xs text-muted-foreground">
-            {isPro
-              ? `${stats.runsToday.toLocaleString()} today · unlimited on Pro`
-              : `Free plan: ${stats.runsToday}/${FREE_RUNS_PER_DAY} used today`}
+            {stats.totalRuns.toLocaleString()} all time
           </p>
         </CardContent>
       </Card>

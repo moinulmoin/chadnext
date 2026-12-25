@@ -28,20 +28,16 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { subscriptionPlans } from "@/config/subscription";
-import { cn } from "@/lib/utils";
-
-const FREE_RUNS_PER_DAY = subscriptionPlans.free.maxRunsPerDay;
-
-function formatRenewal(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-}
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { planFeatures, subscriptionPlans } from "@/config/subscription";
+import { cn, errorMessage, formatDay, timeAgo } from "@/lib/utils";
 
 function UsageMeter({
   label,
@@ -93,8 +89,10 @@ function BillingContent() {
   const searchParams = useSearchParams();
   const justPaid = searchParams.get("checkout") === "success";
 
-  const subscriptionQuery = useQuery(convexQuery(api.billing.getUserSubscription, {}));
+  const subscriptionQuery = useQuery(convexQuery(api.billing.getSubscription, {}));
   const statsQuery = useQuery(convexQuery(api.runs.getStats, {}));
+  const creditsQuery = useQuery(convexQuery(api.credits.getCredits, {}));
+  const entriesQuery = useQuery(convexQuery(api.credits.listRecentEntries, {}));
   const sigmaUsageQuery = useQuery(convexQuery(api.rateLimiter.getSigmaChatUsage, {}));
 
   const getCheckoutUrl = useAction(api.billing.getCheckoutUrl);
@@ -103,7 +101,7 @@ function BillingContent() {
   const [isCheckoutLoading, setIsCheckoutLoading] = useState(false);
   const [isPortalLoading, setIsPortalLoading] = useState(false);
 
-  if (subscriptionQuery.isPending || statsQuery.isPending) {
+  if (subscriptionQuery.isPending || statsQuery.isPending || creditsQuery.isPending) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -111,7 +109,7 @@ function BillingContent() {
     );
   }
 
-  if (subscriptionQuery.isError || statsQuery.isError) {
+  if (subscriptionQuery.isError || statsQuery.isError || creditsQuery.isError) {
     return (
       <Card>
         <CardContent className="flex flex-col items-center gap-2 py-10 text-center">
@@ -125,8 +123,11 @@ function BillingContent() {
   }
 
   const subscription = subscriptionQuery.data;
-  const stats = statsQuery.data ?? { totalRuns: 0, runsToday: 0, tokensThisMonth: 0 };
-  const isPro = subscription?.plan === "pro";
+  const stats = statsQuery.data;
+  const credits = creditsQuery.data;
+  const entries = entriesQuery.data ?? [];
+  const plan = subscriptionPlans[subscription.plan];
+  const isPro = plan.id === "pro";
 
   const handleUpgrade = async () => {
     setIsCheckoutLoading(true);
@@ -142,7 +143,7 @@ function BillingContent() {
       window.location.href = result.url;
     } catch (error) {
       toast.error("Could not start checkout", {
-        description: error instanceof Error ? error.message : "Please try again.",
+        description: errorMessage(error, "Please try again."),
       });
     } finally {
       setIsCheckoutLoading(false);
@@ -156,14 +157,14 @@ function BillingContent() {
       if (!result) {
         toast.error("Could not open the customer portal", {
           description:
-            "No Polar customer was found for your account. Contact support if you have an active subscription.",
+            "No Polar customer was found for your workspace. Contact support if you have an active subscription.",
         });
         return;
       }
       window.open(result.url, "_blank", "noopener,noreferrer");
     } catch (error) {
       toast.error("Could not open the customer portal", {
-        description: error instanceof Error ? error.message : "Please try again.",
+        description: errorMessage(error, "Please try again."),
       });
     } finally {
       setIsPortalLoading(false);
@@ -177,14 +178,29 @@ function BillingContent() {
           <CardContent className="flex items-start gap-2 py-4 text-sm">
             <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
             <p>
-              Payment received — thank you! Your plan switches to Pro
-              automatically within a few seconds once Polar confirms it.
+              Payment received — thank you! Your plan and credits update
+              within a few seconds, once Polar confirms it.
             </p>
           </CardContent>
         </Card>
       )}
 
-      {subscription && !subscription.configured ? (
+      {subscription.paymentFailed ? (
+        <Card className="border-destructive/40 bg-destructive/10">
+          <CardContent className="flex flex-wrap items-center gap-3 py-4 text-sm">
+            <AlertCircle className="h-4 w-4 shrink-0 text-destructive" />
+            <p className="min-w-0 flex-1 basis-60">
+              Your last payment failed. Update your payment method to keep Pro
+              and its credits.
+            </p>
+            <Button size="sm" onClick={handleManage} disabled={isPortalLoading}>
+              Update payment method
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {!subscription.configured ? (
         <Card className="border-amber-500/40 bg-amber-500/5">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -193,8 +209,8 @@ function BillingContent() {
             </CardTitle>
             <CardDescription>
               ChadNext is running in free mode — every account gets the Free
-              plan and quotas are enforced server-side. To enable real
-              checkout, add the Polar environment variables to your Convex
+              plan&apos;s credits and the limit is enforced server-side. To enable
+              real checkout, add the Polar environment variables to your Convex
               deployment:
             </CardDescription>
           </CardHeader>
@@ -207,8 +223,9 @@ npx convex env set POLAR_WEBHOOK_SECRET your-webhook-secret`}
             <p>
               Then point a Polar webhook at{" "}
               <code className="font-mono text-xs">/polar/events</code> on your
-              Convex site URL. Until then, no paywall is shown and nothing is
-              broken.
+              Convex site URL, with the{" "}
+              <code className="font-mono text-xs">subscription.*</code> and{" "}
+              <code className="font-mono text-xs">order.paid</code> events.
             </p>
           </CardContent>
         </Card>
@@ -220,21 +237,35 @@ npx convex env set POLAR_WEBHOOK_SECRET your-webhook-secret`}
           <div className="space-y-1">
             <CardTitle className="text-base">Current plan</CardTitle>
             <CardDescription>
-              {isPro
-                ? "Pro — unlimited runs and higher assistant limits."
-                : "Free — upgrade any time for unlimited runs."}
+              {plan.credits.toLocaleString("en-US")} credits a month. A run
+              costs {credits.runCost}, given back if it fails.
             </CardDescription>
           </div>
           <Badge variant={isPro ? "default" : "secondary"} className="text-sm">
-            {isPro ? "Pro" : "Free"}
+            {plan.name}
           </Badge>
         </CardHeader>
         <CardContent className="space-y-4">
-          {isPro && subscription?.renewsAt ? (
+          <div>
+            <p className="flex items-baseline gap-2">
+              <span className="text-3xl font-semibold tabular-nums tracking-tight">
+                {credits.balance.toLocaleString("en-US")}
+              </span>
+              <span className="text-sm text-muted-foreground">
+                of {credits.allowance.toLocaleString("en-US")} credits left
+              </span>
+            </p>
+            {credits.outOfCredits ? (
+              <p role="alert" className="mt-1 text-sm text-destructive">
+                {credits.outOfCredits}
+              </p>
+            ) : null}
+          </div>
+          {subscription.renewsAt ? (
             <p className="text-sm text-muted-foreground">
               {subscription.cancelAtPeriodEnd ? "Access ends on" : "Renews on"}{" "}
               <span className="font-medium text-foreground">
-                {formatRenewal(subscription.renewsAt)}
+                {formatDay(subscription.renewsAt)}
               </span>
               {subscription.cancelAtPeriodEnd
                 ? " — you cancelled and won't be charged again."
@@ -244,14 +275,13 @@ npx convex env set POLAR_WEBHOOK_SECRET your-webhook-secret`}
           <Separator />
           <div className="grid gap-5 sm:grid-cols-2">
             <UsageMeter
-              label="Runs today"
-              used={stats.runsToday}
-              limit={isPro ? undefined : FREE_RUNS_PER_DAY}
-              unlimited={isPro}
+              label="Credits used"
+              used={Math.max(0, credits.allowance - credits.balance)}
+              limit={credits.allowance}
               hint={
-                isPro
-                  ? undefined
-                  : "Free plan includes 10 runs per day."
+                credits.renewsAt && !subscription.cancelAtPeriodEnd
+                  ? `New credits on ${formatDay(credits.renewsAt)}. Unused ones expire.`
+                  : undefined
               }
             />
             {sigmaUsageQuery.data ? (
@@ -265,14 +295,14 @@ npx convex env set POLAR_WEBHOOK_SECRET your-webhook-secret`}
               <UsageMeter
                 label="Sigma messages this hour"
                 used={0}
-                limit={subscriptionPlans.free.sigmaMessagesPerHour}
+                limit={plan.sigmaMessagesPerHour}
               />
             )}
             <UsageMeter
               label="Tokens this month"
               used={stats.tokensThisMonth}
               unlimited
-              hint="Metered across all runs; display only — never billed."
+              hint="Across all runs, for display only."
             />
           </div>
           {isPro ? (
@@ -292,10 +322,52 @@ npx convex env set POLAR_WEBHOOK_SECRET your-webhook-secret`}
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Recent credit activity</CardTitle>
+          <CardDescription>
+            Every change to your balance, newest first.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="px-0 pb-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="px-6">Activity</TableHead>
+                <TableHead className="px-6">When</TableHead>
+                <TableHead className="px-6 text-right">Credits</TableHead>
+                <TableHead className="px-6 text-right">Balance</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {entries.map((entry) => (
+                <TableRow key={entry._id}>
+                  <TableCell className="px-6">
+                    <span className="block max-w-xs truncate">
+                      {entry.description}
+                    </span>
+                  </TableCell>
+                  <TableCell className="px-6 text-muted-foreground">
+                    {timeAgo(entry.createdAt)}
+                  </TableCell>
+                  <TableCell className="px-6 text-right tabular-nums">
+                    {entry.amount > 0 ? "+" : ""}
+                    {entry.amount.toLocaleString("en-US")}
+                  </TableCell>
+                  <TableCell className="px-6 text-right tabular-nums">
+                    {entry.balanceAfter.toLocaleString("en-US")}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
       {/* Plan comparison */}
       <div className="grid gap-4 md:grid-cols-2">
         {[subscriptionPlans.free, subscriptionPlans.pro].map((plan) => {
-          const isCurrent = (isPro ? "pro" : "free") === plan.id;
+          const isCurrent = subscription.plan === plan.id;
           return (
             <Card
               key={plan.id}
@@ -320,14 +392,14 @@ npx convex env set POLAR_WEBHOOK_SECRET your-webhook-secret`}
               </CardHeader>
               <CardContent className="space-y-4">
                 <ul className="space-y-2">
-                  {plan.features.map((feature) => (
+                  {planFeatures(plan).map((feature) => (
                     <li key={feature} className="flex items-start gap-2 text-sm">
                       <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
                       {feature}
                     </li>
                   ))}
                 </ul>
-                {plan.id === "pro" && !isPro ? (
+                {plan.id === "pro" && !isPro && !subscription.paymentFailed ? (
                   <Button
                     className="w-full"
                     onClick={handleUpgrade}
@@ -350,8 +422,8 @@ npx convex env set POLAR_WEBHOOK_SECRET your-webhook-secret`}
 
       <p className="text-xs text-muted-foreground">
         Payments are handled by Polar (merchant of record — VAT/sales tax
-        included). Fixed monthly tiers only; usage is metered for display, never
-        billed. Questions about your data?{" "}
+        included). When credits run out, runs stop: you are never billed for
+        extra use. Questions about your data?{" "}
         <Link href="/dashboard/settings" className="underline underline-offset-4">
           Visit settings
         </Link>

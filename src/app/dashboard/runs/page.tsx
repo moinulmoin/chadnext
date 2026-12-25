@@ -10,6 +10,7 @@ import { ArrowDown, Loader2, Play, Zap } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "../../../../convex/_generated/api";
+import { OutOfCredits } from "@/components/dashboard/out-of-credits";
 import { RunStatusBadge } from "@/components/shared/run-status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,12 +34,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { subscriptionPlans } from "@/config/subscription";
-import { errorMessage, timeAgo } from "@/lib/utils";
+import { errorMessage, isOutOfCredits, timeAgo } from "@/lib/utils";
 
 const MAX_INSTRUCTION_LENGTH = 2000;
 const RUNS_PAGE_SIZE = 100;
-const FREE_RUNS_PER_DAY = subscriptionPlans.free.maxRunsPerDay;
 
 /**
  * Convex `usePaginatedQuery` throws query errors during render (no isError
@@ -76,8 +75,7 @@ function RunsTable() {
   const runsQuery = usePaginatedQuery(api.runs.list, {}, {
     initialNumItems: RUNS_PAGE_SIZE,
   });
-  const statsQuery = useQuery(convexQuery(api.runs.getStats, {}));
-  const subscriptionQuery = useQuery(convexQuery(api.billing.getUserSubscription, {}));
+  const { data: credits } = useQuery(convexQuery(api.credits.getCredits, {}));
 
   const createRun = useMutation(api.runs.createRun);
   const processRun = useAction(api.runs.processRun);
@@ -85,27 +83,33 @@ function RunsTable() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [instruction, setInstruction] = useState("");
-  const [createError, setCreateError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<{
+    message: string;
+    outOfCredits: boolean;
+  } | null>(null);
+  // Kept until the form resets, so submitting twice still creates one run.
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
 
   const runs = runsQuery.results;
-  const runsToday = statsQuery.data?.runsToday ?? 0;
-  const isPro = subscriptionQuery.data?.plan === "pro";
-  const freeLimitReached = !isPro && runsToday >= FREE_RUNS_PER_DAY;
 
   const instructionLength = useMemo(() => instruction.trim().length, [instruction]);
 
   const resetCreateForm = () => {
     setInstruction("");
     setCreateError(null);
+    setRequestId(crypto.randomUUID());
   };
 
   const handleCreate = async (event: { preventDefault: () => void }) => {
     event.preventDefault();
 
     if (!instruction.trim()) {
-      setCreateError("Instruction is required.");
+      setCreateError({
+        message: "Instruction is required.",
+        outOfCredits: false,
+      });
       return;
     }
 
@@ -113,7 +117,7 @@ function RunsTable() {
     setCreateError(null);
 
     try {
-      const runId = await createRun({ instruction });
+      const runId = await createRun({ instruction, requestId });
 
       toast.success("Run queued");
       resetCreateForm();
@@ -129,14 +133,10 @@ function RunsTable() {
         toast.error("Run processing failed", { description: message });
       });
     } catch (error) {
-      const message = errorMessage(error, "Failed to create run.");
-      setCreateError(message);
-
-      if (message.includes("Free plan limited")) {
-        toast.error("Free plan limit reached", {
-          description: `You have used ${runsToday}/${FREE_RUNS_PER_DAY} runs today. Upgrade to Pro for unlimited runs on the Billing page.`,
-        });
-      }
+      setCreateError({
+        message: errorMessage(error, "Failed to create run."),
+        outOfCredits: isOutOfCredits(error),
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -191,9 +191,9 @@ function RunsTable() {
               <DialogTitle>New Run</DialogTitle>
               <DialogDescription>
                 Describe what the run should produce.{" "}
-                {isPro
-                  ? "Pro plan — unlimited runs."
-                  : `Free plan includes up to ${FREE_RUNS_PER_DAY} runs per day.`}
+                {credits
+                  ? `Costs ${credits.runCost} credit${credits.runCost === 1 ? "" : "s"}, given back if the run fails.`
+                  : null}
               </DialogDescription>
             </DialogHeader>
 
@@ -215,9 +215,11 @@ function RunsTable() {
                 />
               </div>
 
-              {createError ? (
+              {createError?.outOfCredits ? (
+                <OutOfCredits message={createError.message} />
+              ) : createError ? (
                 <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                  {createError}
+                  {createError.message}
                 </div>
               ) : null}
 
@@ -231,34 +233,20 @@ function RunsTable() {
         </Dialog>
       </div>
 
-      <Card>
-        <CardContent className="flex items-center justify-between gap-3 py-4">
-          <p className="text-sm text-muted-foreground">
-            {statsQuery.data === undefined || subscriptionQuery.isLoading
-              ? "Checking your plan usage..."
-              : isPro
-                ? "Pro plan usage today"
-                : "Free plan usage today"}
-          </p>
-          {isPro ? (
-            <Badge>Pro · unlimited</Badge>
-          ) : (
-            <div className="flex items-center gap-2">
-              <Badge variant={freeLimitReached ? "destructive" : "secondary"}>
-                {runsToday}/{FREE_RUNS_PER_DAY}
-              </Badge>
-              {freeLimitReached ? (
-                <Link
-                  href="/dashboard/billing"
-                  className="text-sm underline underline-offset-4"
-                >
-                  Upgrade for unlimited runs
-                </Link>
-              ) : null}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {credits?.outOfCredits ? (
+        <OutOfCredits message={credits.outOfCredits} />
+      ) : (
+        <Card>
+          <CardContent className="flex items-center justify-between gap-3 py-4">
+            <p className="text-sm text-muted-foreground">Credits left</p>
+            <Badge variant="secondary" className="tabular-nums">
+              {credits
+                ? `${credits.balance.toLocaleString("en-US")} of ${credits.allowance.toLocaleString("en-US")}`
+                : "…"}
+            </Badge>
+          </CardContent>
+        </Card>
+      )}
 
       {runsQuery.status === "LoadingFirstPage" ? (
         <Card>
@@ -358,17 +346,12 @@ function RunsTable() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        Runs are processed asynchronously — status updates stream in live.{" "}
-        {isPro
-          ? "Pro plan: unlimited runs included."
-          : (
-            <>
-              <Link href="/dashboard/billing" className="underline underline-offset-4">
-                Upgrade to Pro
-              </Link>{" "}
-              for unlimited runs.
-            </>
-          )}
+        Runs are processed asynchronously — status updates stream in live. See
+        your plan and credit use on the{" "}
+        <Link href="/dashboard/billing" className="underline underline-offset-4">
+          Billing page
+        </Link>
+        .
       </p>
     </div>
   );

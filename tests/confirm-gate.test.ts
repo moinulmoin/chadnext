@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { sigma } from "../convex/sigma";
-import { setup, signIn } from "./convex";
+import { creditCosts, freePlan } from "../src/config/subscription";
+import { balance, setup, signIn, spendAll } from "./convex";
 
 // No AI key: Sigma takes the mock path, and nothing calls a model.
 beforeEach(() => {
@@ -24,8 +25,10 @@ async function world() {
   // A failed run of Alice's for retryRun and deleteRun to aim at.
   const runId = await t.run((ctx) =>
     ctx.db.insert("runs", {
+      workspaceId: alice.workspaceId,
       userId: alice.userId,
       instruction: "Existing run",
+      attempt: 1,
       status: "failed",
       tokensUsed: 0,
       costCents: 0,
@@ -50,7 +53,7 @@ const runs = (t: Test) => t.run((ctx) => ctx.db.query("runs").collect());
 const appData = (t: Test) =>
   t.run(async (ctx) => ({
     runs: await ctx.db.query("runs").collect(),
-    usage: await ctx.db.query("usageCounters").collect(),
+    credits: await ctx.db.query("creditLedger").collect(),
   }));
 
 /** What Sigma does before asking the user: store a pending approval. */
@@ -207,4 +210,46 @@ test("a tool call spends its approval", async () => {
   await expect(callTool(w, "createRun")).rejects.toThrow(BLOCKED);
   await w.t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await runs(w.t)).toHaveLength(2);
+});
+
+test("Sigma cannot create a run without credits, and says why", async () => {
+  const w = await world();
+  await spendAll(w.t, w.alice.workspaceId);
+  const approvalId = await requestApproval(w, "createRun");
+  const before = await appData(w.t);
+
+  await w.alice.as.mutation(api.sigma.approveToolCall, {
+    threadId: w.threadId,
+    approvalId,
+  });
+  await w.t.finishAllScheduledFunctions(vi.runAllTimers);
+  await expect(callTool(w, "createRun")).rejects.toThrow("out of credits");
+  await expect(callTool(w, "retryRun")).rejects.toThrow(BLOCKED);
+  expect(await appData(w.t)).toEqual(before);
+
+  const messages = await w.alice.as.query(api.sigma.listThreadMessages, {
+    threadId: w.threadId,
+    paginationOpts: { numItems: 10, cursor: null },
+    streamArgs: undefined,
+  });
+  expect(messages.page.map((message) => message.text).join()).toContain(
+    "You're out of credits. Upgrade to Pro",
+  );
+});
+
+test("the same tool call creates and charges one run", async () => {
+  const w = await world();
+  const approvalId = await requestApproval(w, "createRun");
+  await w.t.run((ctx) => ctx.db.patch(approvalId, { status: "approved" }));
+
+  // Two executions that both saw the approval before either spent it.
+  await Promise.all([
+    w.t.action(internal.sigma.executeApprovedTool, { approvalId }),
+    w.t.action(internal.sigma.executeApprovedTool, { approvalId }),
+  ]);
+  await w.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await runs(w.t)).toHaveLength(2);
+  expect(await balance(w.t, w.alice.workspaceId)).toBe(
+    freePlan.credits - creditCosts.run,
+  );
 });

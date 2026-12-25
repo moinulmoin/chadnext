@@ -1,18 +1,14 @@
-/* eslint-disable @typescript-eslint/no-explicit-any
-   -- loose ctx/any types until `npx convex dev` generates the real
-   codegen; mirrors the established pattern across convex/. */
-
 import { v } from "convex/values";
 
 import { mutation } from "./_generated/server";
+import { requireWorkspace } from "./access";
 import { defaultModelId } from "./aiConfig";
-import { authComponent } from "./auth";
 
 /**
  * Demo data so a fresh install shows a lived-in dashboard.
  *
- * The mutation is auth'd and inserts ONLY runs owned by the caller. Guard:
- * no-op once the user has >= 3 runs (never touches real data). Reactive
+ * The mutation is auth'd and inserts runs ONLY in the caller's workspace.
+ * Guard: no-op once it has >= 3 runs (never touches real data). Reactive
  * subscriptions pick the rows up immediately — no manual refetch needed.
  */
 
@@ -115,31 +111,15 @@ Reply to this email if anything feels off — a human reads every message.`,
   },
 ];
 
-/** Reuses the auth-derived viewer resolution pattern from runs.ts. */
-async function requireViewer(ctx: unknown) {
-  const authUser = await authComponent.safeGetAuthUser(ctx as any);
-  if (!authUser) {
-    throw new Error("Unauthorized");
-  }
-  const user = await (ctx as { db: any }).db
-    .query("users")
-    .withIndex("by_email", (q: any) => q.eq("email", authUser.email))
-    .first();
-  if (!user) {
-    throw new Error("Unauthorized");
-  }
-  return user;
-}
-
 export const seedDemoRuns = mutation({
   args: {},
   returns: v.object({ inserted: v.number() }),
   handler: async (ctx) => {
-    const user = await requireViewer(ctx);
+    const { workspaceId, userId } = await requireWorkspace(ctx);
 
     const existing = await ctx.db
       .query("runs")
-      .withIndex("by_userId", (q: any) => q.eq("userId", user._id))
+      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", workspaceId))
       .collect();
     if (existing.length >= MIN_RUNS_BEFORE_SEED) {
       return { inserted: 0 };
@@ -162,7 +142,8 @@ export const seedDemoRuns = mutation({
       const demo = DEMO_RUNS[i];
       const createdAt = Math.round(now - createdOffsets[i]);
       await ctx.db.insert("runs", {
-        userId: user._id,
+        workspaceId,
+        userId,
         instruction: demo.instruction,
         status: demo.status,
         // Optional fields accept undefined (stored as absent).
@@ -175,8 +156,8 @@ export const seedDemoRuns = mutation({
         // Seeded runs are terminal (succeeded/failed) — mirror completeRun/
         // failRun, which stamp completion ~immediately after creation.
         completedAt: createdAt + 30_000,
-        // Demo rows are excluded from quota accounting (usageCounters only
-        // tracks real creates).
+        attempt: 1,
+        // Demo rows are never charged.
         isSeed: true,
       });
     }

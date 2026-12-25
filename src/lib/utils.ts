@@ -38,8 +38,22 @@ export function timeAgo(timestamp: number) {
 
 /** ConvexError keeps the user-facing text in `data`; `message` is a server trace. */
 export function errorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ConvexError && typeof error.data === "string") {
-    return error.data;
+  if (error instanceof ConvexError) {
+    return typeof error.data === "string" ? error.data : error.data.message;
   }
   return error instanceof Error ? error.message : fallback;
+}
+
+export function isOutOfCredits(error: unknown): boolean {
+  return error instanceof ConvexError && error.data?.code === "out_of_credits";
+}
+
+export function formatDay(time: number): string {
+  // Credits renew at 00:00 UTC, so name the UTC day wherever it is read.
+  return new Date(time).toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  });
 }
