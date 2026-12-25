@@ -16,6 +16,8 @@ import type * as approvals from "../approvals.js";
 import type * as auth from "../auth.js";
 import type * as billing from "../billing.js";
 import type * as connections from "../connections.js";
+import type * as connectorClient from "../connectorClient.js";
+import type * as connectors from "../connectors.js";
 import type * as credits from "../credits.js";
 import type * as crons from "../crons.js";
 import type * as email from "../email.js";
@@ -48,6 +50,8 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   billing: typeof billing;
   connections: typeof connections;
+  connectorClient: typeof connectorClient;
+  connectors: typeof connectors;
   credits: typeof credits;
   crons: typeof crons;
   email: typeof email;

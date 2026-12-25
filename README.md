@@ -26,6 +26,7 @@ Every AI app has to build the same two loops. ChadNext ships both, wired end-to-
 - **Workspaces** — every record belongs to one; access is checked through membership
 - **Agent access** — people connect Claude, ChatGPT or Cursor over MCP, or create API keys; read-only by default, writes wait for approval, and it is [easy to remove](content/docs/agents.mdx)
 - **Chat with your files** — upload PDF, text or Markdown and ask Sigma; answers link the file, search works with no AI key, and it is [easy to remove](content/docs/files.mdx)
+- **Connectors** — people link Notion or Linear without any keys from you, and Sigma looks things up there and links the page; read-only, and [easy to extend or remove](content/docs/connectors.mdx)
 - **Billing** — Polar.sh plans (Free / Pro $29) with monthly credits and a hard limit, checkout + portal + signed webhooks; Polar is merchant of record (VAT handled)
 - **Email** — Resend: OTP, welcome, subscription confirmation (from Convex)
 - **Analytics** — PostHog: product analytics + error tracking + AI observability, gracefully optional

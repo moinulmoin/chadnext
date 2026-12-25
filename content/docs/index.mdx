@@ -36,7 +36,7 @@ Then open **Runs** and press **New Run**. Without an AI key it finishes with moc
 pnpm check
 ```
 
-Typecheck, lint, tests and build, with no accounts or prompts. The tests in `tests/` cover workspace access, credits, billing webhooks, approvals, the activity log, agent access, files and who may see sign-in codes. CI runs the same command.
+Typecheck, lint, tests and build, with no accounts or prompts. The tests in `tests/` cover workspace access, credits, billing webhooks, approvals, the activity log, agent access, files, connectors and who may see sign-in codes. CI runs the same command.
 
 ## Keys
 
@@ -62,6 +62,8 @@ Sigma and outside agents ask before they create, retry or delete anything. Appro
 People can connect their own agents, such as Claude or Cursor, and create API keys. See [Connect your agent](/docs/agents).
 
 People can upload PDF, text and Markdown files and ask Sigma about them, with or without an AI key. See [Chat with your files](/docs/files).
+
+People can link Notion and Linear, and Sigma looks things up there. Connecting needs no keys; asking needs an AI key. See [Connectors](/docs/connectors).
 
 Each plan grants credits per period and a run uses them. A run that cannot be paid for is refused before it starts, and a failed run gives its credits back. Unused credits expire when the next ones arrive: on the 1st of each month (UTC) on Free, and with each paid billing period on Pro. The Billing page shows the balance and every change to it.
 

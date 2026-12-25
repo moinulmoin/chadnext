@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePaginatedQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { ArrowDown } from "lucide-react";
 
 import { api } from "../../../../convex/_generated/api";
@@ -18,11 +19,19 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { writeActions } from "@/config/actions";
+import { connectorActions } from "@/config/connectors"; // connectors
 
 const PAGE_SIZE = 25;
 
+type Entry = FunctionReturnType<typeof api.activity.list>["page"][number];
+
+const labelOf = (action: Entry["action"]) => {
+  if (action in connectorActions) return connectorActions[action as keyof typeof connectorActions]; // connectors
+  return writeActions[action as keyof typeof writeActions].label;
+};
+
 /** Where to see what an action wrote; deleted things have no page. */
-const PAGES: Partial<Record<keyof typeof writeActions, string>> = {
+const PAGES: Partial<Record<Entry["action"], string>> = {
   createRun: "/dashboard/runs",
   retryRun: "/dashboard/runs",
   addFile: "/dashboard/files", // file-chat
@@ -86,7 +95,7 @@ export default function ActivityPage() {
                       )}
                     </TableCell>
                     <TableCell className="px-4">
-                      {writeActions[entry.action].label}
+                      {labelOf(entry.action)}
                     </TableCell>
                     <TableCell className="px-4 font-mono text-xs">
                       {!entry.target ? (

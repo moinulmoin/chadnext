@@ -286,7 +286,10 @@ export function approvalOutcome(approval: Doc<"approvals">): Outcome {
 
 const EXPIRED = `Nobody approved the request within ${approvalExpiryHours} hours, so nothing was changed.`;
 
-type Entry = Omit<Doc<"activity">, "_id" | "_creationTime" | "result">;
+type Entry = Omit<
+  Doc<"activity">,
+  "_id" | "_creationTime" | "result" | "action"
+> & { action: WriteActionName };
 
 async function logRefusal(ctx: MutationCtx, entry: Entry) {
   if (entry.requestId) {

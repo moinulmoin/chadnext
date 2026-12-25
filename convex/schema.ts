@@ -2,6 +2,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 import { writeActions, type WriteActionName } from "../src/config/actions";
+import { connectorActions } from "../src/config/connectors"; // connectors
 
 /** What is acting for the user. `sigma` acts within one conversation. */
 export const callerValidator = v.union(
@@ -55,7 +56,10 @@ export const activityFields = {
   workspaceId: v.id("workspaces"),
   userId: v.id("users"),
   caller: callerValidator,
-  action: actionName,
+  action: v.union(
+    actionName,
+    ...Object.keys(connectorActions).map((name) => v.literal(name as keyof typeof connectorActions)), // connectors
+  ),
   // The id of the record it was about.
   target: v.optional(v.string()),
   result: v.union(
@@ -64,6 +68,7 @@ export const activityFields = {
     v.literal("denied"),
     v.literal("expired"),
     v.literal("refused"),
+    v.literal("failed"), // connectors
   ),
   // Why it was refused.
   reason: v.optional(v.string()),
@@ -244,6 +249,59 @@ export default defineSchema({
       filterFields: ["workspaceId"],
     }),
   // file-chat: end
+
+  // connectors: start
+  // Services a person has linked for Sigma to look things up in, one row per
+  // person, workspace and service (convex/connectors.ts).
+  connectors: defineTable({
+    workspaceId: v.id("workspaces"),
+    // Whose it is. Nobody else in the workspace can use it.
+    userId: v.id("users"),
+    // A key in src/config/connectors.ts.
+    service: v.string(),
+    status: v.union(
+      v.literal("connected"),
+      // The service no longer accepts it.
+      v.literal("reconnect"),
+      // Connecting did not work, so there is nothing to use.
+      v.literal("failed"),
+    ),
+    // What went wrong last, in our words.
+    problem: v.optional(v.string()),
+    // Tokens and client, encrypted.
+    sealed: v.optional(v.string()),
+    expiresAt: v.optional(v.number()),
+    // Set while one lookup gets new tokens for all of them.
+    refreshingUntil: v.optional(v.number()),
+    // JSON: how to call the lookups Sigma may use.
+    tools: v.string(),
+    toolsAt: v.number(),
+    connectedAt: v.optional(v.number()),
+    lastUsedAt: v.optional(v.number()),
+  }).index("by_userId_and_workspaceId_and_service", [
+    "userId",
+    "workspaceId",
+    "service",
+  ]),
+
+  // Sign-ins on their way through a service. Used once, within ten minutes.
+  connectorSignIns: defineTable({
+    workspaceId: v.id("workspaces"),
+    userId: v.id("users"),
+    service: v.string(),
+    stateHash: v.string(),
+    sealed: v.string(),
+  })
+    .index("by_stateHash", ["stateHash"])
+    .index("by_userId", ["userId"]),
+
+  // How this app is known to services that let apps register themselves.
+  connectorRegistrations: defineTable({
+    service: v.string(),
+    callbackUrl: v.string(),
+    sealed: v.string(),
+  }).index("by_service", ["service"]),
+  // connectors: end
 
   // Sigma's threads live in the agent component, which only knows their user.
   sigmaThreads: defineTable({

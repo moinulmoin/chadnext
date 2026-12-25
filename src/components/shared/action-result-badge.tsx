@@ -15,6 +15,12 @@ const RESULTS = {
     label: "Refused",
     className: "border-destructive/40 bg-destructive/10 text-destructive",
   },
+  // connectors: start
+  failed: {
+    label: "Failed",
+    className: "border-destructive/40 bg-destructive/10 text-destructive",
+  },
+  // connectors: end
   denied: { label: "Denied", className: "" },
   expired: { label: "Expired", className: "" },
 };

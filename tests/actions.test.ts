@@ -790,6 +790,21 @@ const otherMutations = [
   "email.sendOtpEmail",
   "email.sendSubscriptionEmail",
   "email.sendWelcomeEmail",
+  // connectors: start
+  // A person connecting and disconnecting services, and Sigma's lookups, which
+  // change nothing in the app (tests/connectors.test.tsx).
+  "connectors.saveSignIn",
+  "connectors.expireSignIn",
+  "connectors.takeSignIn",
+  "connectors.saveConnection",
+  "connectors.failConnecting",
+  "connectors.removeConnection",
+  "connectors.claimConnection",
+  "connectors.saveTokens",
+  "connectors.releaseConnection",
+  "connectors.saveTools",
+  "connectors.finishLookup",
+  // connectors: end
   // agent-access: start
   // A person connecting and disconnecting agents, and the limit on MCP calls.
   "connections.admit",
