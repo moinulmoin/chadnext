@@ -58,11 +58,11 @@ async function world() {
 
 type World = Awaited<ReturnType<typeof world>>;
 
-const inputs = ({ runId, ...w }: World) => ({
+const inputs = (w: World) => ({
   deleteFile: { fileId: w.fileId }, // file-chat
   createRun: { instruction: "Written by Sigma" },
-  retryRun: { runId },
-  deleteRun: { runId },
+  retryRun: { runId: w.runId },
+  deleteRun: { runId: w.runId },
 });
 
 const runs = (t: Test) => t.run((ctx) => ctx.db.query("runs").collect());
