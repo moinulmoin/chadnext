@@ -6,9 +6,10 @@ import { useRouter } from "next/navigation"
 import { useForm } from "react-hook-form"
 import { toast } from "sonner"
 
+import { AppMark } from "@/components/shared/app-mark"
+import { Notice, Tile } from "@/components/shared/page"
 import { ThemeToggle } from "@/components/shared/theme-toggle"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   Form,
   FormControl,
@@ -18,6 +19,7 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import { siteConfig } from "@/config/site"
 import { authClient } from "@/lib/auth-client"
 
 type EmailFormValues = {
@@ -67,7 +69,7 @@ export function LoginForm({
         callbackURL: next,
       })
     } catch {
-      toast.error("Could not start GitHub login")
+      toast.error("GitHub could not be opened")
     } finally {
       setIsGithubPending(false)
     }
@@ -82,29 +84,19 @@ export function LoginForm({
       })
 
       if (error) {
-        toast.error(error.message ?? "Failed to send OTP")
+        toast.error(error.message ?? "The code could not be sent")
         return
       }
 
       setEmailForOtp(email)
-      toast.success(
-        options?.email === "terminal"
-          ? "Code printed in your terminal"
-          : "Code sent to your email",
-      )
     } catch {
-      toast.error("Failed to send OTP")
+      toast.error("The code could not be sent")
     } finally {
       setIsOtpPending(false)
     }
   }
 
   const onVerifyOtp = async ({ otp }: OtpFormValues) => {
-    if (!emailForOtp) {
-      toast.error("Enter your email first")
-      return
-    }
-
     setIsVerifyPending(true)
     try {
       const { error } = await authClient.signIn.emailOtp({
@@ -113,149 +105,168 @@ export function LoginForm({
       })
 
       if (error) {
-        toast.error(error.message ?? "Invalid OTP")
+        toast.error(error.message ?? "That code is not right")
         return
       }
 
-      toast.success("Signed in")
       router.push(next)
       router.refresh()
     } catch {
-      toast.error("Failed to verify OTP")
+      toast.error("The code could not be checked")
     } finally {
       setIsVerifyPending(false)
     }
   }
 
+  const canUseEmail = options !== null && options.email !== "off"
+
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-gradient-to-b from-background to-muted/30 px-4 py-8">
-      <div className="absolute right-4 top-4">
+    <main className="relative flex min-h-dvh flex-col items-center justify-center gap-6 bg-desk px-4 py-16">
+      <div className="absolute top-3 right-3">
         <ThemeToggle />
       </div>
+      <Link href="/" aria-label={`${siteConfig.name} home page`} className="rounded-xl">
+        <AppMark className="size-12 text-2xl" />
+      </Link>
 
-      <Card className="w-full max-w-md border-border/70 shadow-lg">
-        <CardHeader className="space-y-1 text-center">
-          <CardTitle className="text-2xl">Welcome back</CardTitle>
-          <CardDescription>Sign in or create an account using GitHub or email OTP</CardDescription>
-        </CardHeader>
-
-        <CardContent className="space-y-6">
-          {!options && (
-            <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm">
-              The backend is not reachable. Start it with <code>pnpm dev</code>, then reload.
-            </p>
-          )}
-
-          <div className="space-y-2">
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              onClick={onGithubLogin}
-              disabled={isGithubPending || !options?.github}
-            >
-              {isGithubPending ? "Redirecting..." : "Continue with GitHub"}
-            </Button>
-            {options && !options.github && (
-              <p className="text-center text-xs text-muted-foreground">
-                GitHub sign-in is not set up.
+      <Tile className="w-full max-w-md space-y-6 sm:p-8">
+        {emailForOtp ? (
+          <>
+            <div>
+              <h1 className="text-3xl font-semibold">Enter your code</h1>
+              <p className="mt-2 text-muted-foreground wrap-anywhere">
+                {options?.email === "terminal" ? (
+                  <>
+                    Email is not set up here. The code for {emailForOtp} is in the
+                    terminal running <code className="font-mono text-[0.85em]">pnpm dev</code>.
+                  </>
+                ) : (
+                  <>We sent six digits to {emailForOtp}.</>
+                )}
               </p>
+            </div>
+            <Form {...otpForm}>
+              <form onSubmit={otpForm.handleSubmit(onVerifyOtp)} className="space-y-4">
+                <FormField
+                  control={otpForm.control}
+                  name="otp"
+                  rules={{
+                    required: "Enter the code",
+                    minLength: { value: 6, message: "The code has 6 digits" },
+                    maxLength: { value: 6, message: "The code has 6 digits" },
+                  }}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>6-digit code</FormLabel>
+                      <FormControl>
+                        <Input
+                          autoFocus
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          autoComplete="one-time-code"
+                          maxLength={6}
+                          className="h-12 font-mono text-xl tracking-[0.3em] md:text-xl"
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <Button type="submit" className="h-11 w-full text-base" disabled={isVerifyPending}>
+                  {isVerifyPending ? "Signing in…" : "Sign in"}
+                </Button>
+              </form>
+            </Form>
+            <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+              <button
+                type="button"
+                className="py-1 underline underline-offset-4"
+                disabled={isOtpPending}
+                onClick={() => onSendOtp({ email: emailForOtp })}
+              >
+                {isOtpPending ? "Sending…" : "Send a new code"}
+              </button>
+              <button
+                type="button"
+                className="py-1 underline underline-offset-4"
+                onClick={() => {
+                  setEmailForOtp("")
+                  otpForm.reset()
+                }}
+              >
+                Use another email
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <h1 className="text-3xl font-semibold">Sign in</h1>
+              <p className="mt-2 text-muted-foreground">
+                New here? This creates your account too.
+              </p>
+            </div>
+            {!options && (
+              <Notice>
+                The backend is not reachable. Start it with{" "}
+                <code className="font-mono text-[0.85em]">pnpm dev</code>, then reload.
+              </Notice>
             )}
-          </div>
-
-          {options?.email === "terminal" && (
-            <p className="rounded-md border bg-muted/50 p-3 text-sm">
-              Email is not set up. After you press Send OTP, find your code in the terminal
-              running <code>pnpm dev</code>.
-            </p>
-          )}
-          {options?.email === "off" && (
-            <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm">
-              Email is not configured, so email sign-in is unavailable.
-            </p>
-          )}
-
-          <div className="relative text-center text-xs uppercase text-muted-foreground">
-            <span className="bg-card px-2">or use email OTP</span>
-            <div className="absolute inset-x-0 top-1/2 -z-10 h-px bg-border" />
-          </div>
-
-          <Form {...emailForm}>
-            <form onSubmit={emailForm.handleSubmit(onSendOtp)} className="space-y-3">
-              <FormField
-                control={emailForm.control}
-                name="email"
-                rules={{
-                  required: "Email is required",
-                  pattern: {
-                    value: /^\S+@\S+\.\S+$/,
-                    message: "Enter a valid email",
-                  },
-                }}
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Email</FormLabel>
-                    <FormControl>
-                      <Input type="email" placeholder="you@example.com" autoComplete="email" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <Button type="submit" className="w-full" disabled={isOtpPending || !options || options.email === "off"}>
-                {isOtpPending ? "Sending..." : "Send OTP"}
+            {options?.email === "off" && (
+              <Notice>Email is not configured, so email sign-in is unavailable.</Notice>
+            )}
+            <Form {...emailForm}>
+              <form onSubmit={emailForm.handleSubmit(onSendOtp)} className="space-y-4">
+                <FormField
+                  control={emailForm.control}
+                  name="email"
+                  rules={{
+                    required: "Enter your email",
+                    pattern: {
+                      value: /^\S+@\S+\.\S+$/,
+                      message: "This does not look like an email address",
+                    },
+                  }}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Email</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="email"
+                          placeholder="you@example.com"
+                          autoComplete="email"
+                          className="h-11 md:text-base"
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <Button
+                  type="submit"
+                  className="h-11 w-full text-base"
+                  disabled={isOtpPending || !canUseEmail}
+                >
+                  {isOtpPending ? "Sending…" : "Send me a code"}
+                </Button>
+              </form>
+            </Form>
+            {options?.github && (
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 w-full text-base"
+                onClick={onGithubLogin}
+                disabled={isGithubPending}
+              >
+                {isGithubPending ? "Opening GitHub…" : "Continue with GitHub"}
               </Button>
-            </form>
-          </Form>
-
-          <Form {...otpForm}>
-            <form onSubmit={otpForm.handleSubmit(onVerifyOtp)} className="space-y-3">
-              <FormField
-                control={otpForm.control}
-                name="otp"
-                rules={{
-                  required: "OTP is required",
-                  minLength: {
-                    value: 6,
-                    message: "OTP must be 6 digits",
-                  },
-                  maxLength: {
-                    value: 6,
-                    message: "OTP must be 6 digits",
-                  },
-                }}
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>6-digit code</FormLabel>
-                    <FormControl>
-                      <Input
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        placeholder="123456"
-                        autoComplete="one-time-code"
-                        maxLength={6}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <Button type="submit" className="w-full" disabled={isVerifyPending || !options || options.email === "off"}>
-                {isVerifyPending ? "Verifying..." : "Verify OTP and continue"}
-              </Button>
-            </form>
-          </Form>
-
-          <p className="text-center text-sm text-muted-foreground">
-            <Link href="/" className="underline underline-offset-4 hover:text-foreground">
-              Back to home
-            </Link>
-          </p>
-        </CardContent>
-      </Card>
-    </div>
+            )}
+          </>
+        )}
+      </Tile>
+    </main>
   )
 }

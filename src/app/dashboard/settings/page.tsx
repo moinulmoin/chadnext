@@ -1,15 +1,15 @@
 "use client";
 
 import { useState, useRef, type ChangeEvent } from "react";
-import { Camera, Loader2, User } from "lucide-react";
+import { Camera, User } from "lucide-react";
 import { useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { SigmaMemories } from "@/components/dashboard/sigma-memories";
+import { LoadingTile, Page, Tile } from "@/components/shared/page";
+import { SigmaMemories } from "@/components/sigma/sigma-memories"; // sigma
 import { api } from "../../../../convex/_generated/api";
 
 export default function SettingsPage() {
@@ -35,16 +35,12 @@ export default function SettingsPage() {
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
-      toast.error("Invalid file type", {
-        description: "Please select an image file.",
-      });
+      toast.error("That is not a picture");
       return;
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      toast.error("File too large", {
-        description: "Please select an image smaller than 5MB.",
-      });
+      toast.error("Choose a picture smaller than 5 MB");
       return;
     }
 
@@ -67,7 +63,7 @@ export default function SettingsPage() {
     if (!profile) return;
 
     if (!name.trim()) {
-      toast.error("Name is required");
+      toast.error("Enter a name");
       return;
     }
 
@@ -106,7 +102,7 @@ export default function SettingsPage() {
         picture: storageId,
       });
 
-      toast.success("Profile updated");
+      toast.success("Saved");
 
       setNewPictureFile(null);
       if (fileInputRef.current) {
@@ -122,107 +118,86 @@ export default function SettingsPage() {
 
   if (!profile) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
+      <Page title="Settings">
+        <LoadingTile label="Loading your settings" />
+      </Page>
     );
   }
 
+  const isUnchanged =
+    !newPictureFile && name === profile.name && previewUrl === profile.picture;
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-muted-foreground">Manage your profile settings.</p>
-      </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Profile</CardTitle>
-          <CardDescription>Update your profile information and picture.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="flex items-start gap-6">
-            <div className="flex flex-col items-center gap-2">
-              <Avatar className="h-24 w-24">
-                <AvatarImage src={previewUrl || undefined} alt="Profile picture" />
-                <AvatarFallback>
-                  <User className="h-12 w-12" />
-                </AvatarFallback>
-              </Avatar>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Camera className="mr-2 h-4 w-4" />
-                  Change
-                </Button>
-                {previewUrl && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={isSaving}
-                    onClick={handleRemovePicture}
-                  >
-                    Remove
-                  </Button>
-                )}
-              </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFileSelect}
-                className="hidden"
-              />
-            </div>
-
-            <div className="flex-1 space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="name">Name</Label>
-                <Input
-                  id="name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  disabled={isSaving}
-                  placeholder="Your name"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  value={profile.email}
-                  disabled
-                  className="bg-muted/50"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Email cannot be changed. Contact support if needed.
-                </p>
-              </div>
-
-              <div className="flex justify-end">
-                <Button onClick={handleSave} disabled={isSaving || (!newPictureFile && name === profile.name && previewUrl === profile.picture)}>
-                  {isSaving ? (
-                    <>
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      Saving...
-                    </>
-                  ) : (
-                    "Save changes"
-                  )}
-                </Button>
-              </div>
-            </div>
+    <Page title="Settings">
+      <Tile className="sm:p-8">
+        <h2 className="text-lg font-semibold">You</h2>
+        <form
+          className="mt-4 max-w-md space-y-5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleSave();
+          }}
+        >
+          <div className="flex items-center gap-4">
+            <Avatar className="size-16">
+              <AvatarImage src={previewUrl || undefined} alt="Your picture" />
+              <AvatarFallback>
+                <User className="size-7 text-muted-foreground" />
+              </AvatarFallback>
+            </Avatar>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Camera />
+              {previewUrl ? "Change picture" : "Add a picture"}
+            </Button>
+            {previewUrl ? (
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={isSaving}
+                onClick={handleRemovePicture}
+              >
+                Remove
+              </Button>
+            ) : null}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              aria-label="Your picture"
+              onChange={handleFileSelect}
+              className="hidden"
+            />
           </div>
-        </CardContent>
-      </Card>
-
-      <SigmaMemories />
-    </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="name">Name</Label>
+            <Input
+              id="name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              disabled={isSaving}
+              autoComplete="name"
+              className="h-10"
+            />
+          </div>
+          <div>
+            <p className="text-sm font-medium">Email</p>
+            <p className="mt-1 text-muted-foreground wrap-anywhere">
+              {profile.email}
+            </p>
+            <p className="mt-1 text-[13px] text-muted-foreground">
+              This is how you sign in. It cannot be changed here.
+            </p>
+          </div>
+          <Button type="submit" size="lg" disabled={isSaving || isUnchanged}>
+            {isSaving ? "Saving…" : "Save"}
+          </Button>
+        </form>
+      </Tile>
+      <SigmaMemories /> {/* sigma */}
+    </Page>
   );
 }

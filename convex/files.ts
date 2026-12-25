@@ -1,4 +1,8 @@
-import type { HttpRouter } from "convex/server";
+import {
+  type HttpRouter,
+  paginationOptsValidator,
+  paginationResultValidator,
+} from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
 
 import { subscriptionPlans } from "../src/config/subscription";
@@ -108,8 +112,9 @@ const fileValidator = v.object({
 
 export type FileInfo = Infer<typeof fileValidator>;
 
-const linkTo = (fileId: Id<"files">, page?: number) =>
-  `/dashboard/files/${fileId}${page ? `#page=${page}` : ""}`;
+/** The page of a file, with one of its passages marked. */
+const linkTo = (fileId: Id<"files">, passage?: number) =>
+  `/dashboard/files/${fileId}${passage === undefined ? "" : `?passage=${passage}`}`;
 
 const toFile = (file: Doc<"files">): FileInfo => ({
   id: file._id,
@@ -156,8 +161,66 @@ export const deleteFile = mutation({
   },
 });
 
+const OPENINGS_SHOWN = 60;
+const OPENING_LENGTH = 320;
+
+/** How the newest files start, for their covers on the Files page. */
+export const listOpenings = query({
+  args: {},
+  returns: v.array(v.object({ id: v.id("files"), text: v.string() })),
+  handler: async (ctx) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const files = await ctx.db
+      .query("files")
+      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", workspaceId))
+      .order("desc")
+      .take(OPENINGS_SHOWN);
+    return await Promise.all(
+      files.map(async ({ _id }) => {
+        const first = await ctx.db
+          .query("filePassages")
+          .withIndex("by_fileId_and_position", (q) => q.eq("fileId", _id))
+          .first();
+        // By character: Convex refuses to send half of a surrogate pair.
+        const text = Array.from(first?.text ?? "").slice(0, OPENING_LENGTH);
+        return { id: _id, text: text.join("") };
+      }),
+    );
+  },
+});
+
+/** What was read from a file, in order, from passage number `from` on. */
+export const listPassages = query({
+  args: {
+    fileId: v.string(),
+    from: v.number(),
+    paginationOpts: paginationOptsValidator,
+  },
+  returns: paginationResultValidator(
+    v.object({
+      position: v.number(),
+      page: v.optional(v.number()),
+      text: v.string(),
+    }),
+  ),
+  handler: async (ctx, { fileId, from, paginationOpts }) => {
+    const { workspaceId } = await viewerOfFile(ctx, fileId);
+    const file = await requireFile(ctx, { workspaceId, fileId });
+    const { page, ...rest } = await ctx.db
+      .query("filePassages")
+      .withIndex("by_fileId_and_position", (q) =>
+        q.eq("fileId", file._id).gte("position", from),
+      )
+      .paginate(paginationOpts);
+    return {
+      ...rest,
+      page: page.map(({ position, page, text }) => ({ position, page, text })),
+    };
+  },
+});
+
 /**
- * For the route that serves a file (src/app/dashboard/files/[fileId]). `url`
+ * For the route that serves a file (src/app/dashboard/files/[fileId]/original). `url`
  * works for anyone who has it, so it must not reach the page or a link.
  */
 export const getDownload = query({
@@ -410,6 +473,13 @@ export const listFilesInternal = readAction({
   },
 });
 
+/** One file, or an error when it is not in this workspace. */
+export const getFileInternal = readAction({
+  args: { fileId: v.string() },
+  handler: async (ctx, args): Promise<FileInfo> =>
+    toFile(await requireFile(ctx, args)),
+});
+
 const PASSAGES_READ = 20;
 
 /** The text of a file, from passage number `from` on. */
@@ -440,17 +510,41 @@ export const readFileInternal = readAction({
 export type FoundPassage = {
   fileId: Id<"files">;
   fileName: string;
-  /** Opens the file, at the right page of a PDF. */
+  /** Opens the file at this passage. */
   link: string;
   page?: number;
   text: string;
 };
+
+const toFound = (
+  file: Doc<"files">,
+  { page, position, text }: Doc<"filePassages">,
+): FoundPassage => ({
+  fileId: file._id,
+  fileName: file.name,
+  link: linkTo(file._id, position),
+  page,
+  text,
+});
 
 export type FileSearch = {
   passages: FoundPassage[];
   /** Files that could not be searched yet. */
   stillReading: number;
 };
+
+/** Its first passage, in the shape of a search result. */
+export const startOfFileInternal = readAction({
+  args: { fileId: v.string() },
+  handler: async (ctx, args): Promise<FoundPassage[]> => {
+    const file = await requireFile(ctx, args);
+    const passages = await ctx.db
+      .query("filePassages")
+      .withIndex("by_fileId_and_position", (q) => q.eq("fileId", file._id))
+      .take(1);
+    return passages.map((passage) => toFound(file, passage));
+  },
+});
 
 const PASSAGES_FOUND = 5;
 const PASSAGES_RANKED = 50;
@@ -486,13 +580,7 @@ export const searchFilesInternal = readAction({
         // One word in common says little next to a passage that has them all.
         .filter(({ matches }) => matches * 2 >= ranked[0].matches)
         .slice(0, PASSAGES_FOUND)
-        .map(({ passage: { fileId, page, text } }) => ({
-          fileId,
-          fileName: files.get(fileId)!.name,
-          link: linkTo(fileId, page),
-          page,
-          text,
-        })),
+        .map(({ passage }) => toFound(files.get(passage.fileId)!, passage)),
       stillReading: [...files.values()].filter(
         (file) => file.status === "reading",
       ).length,

@@ -7,6 +7,7 @@ import type { Id } from "../convex/_generated/dataModel";
 import type { FileSearch } from "../convex/files";
 import { MAX_TEXT, splitText } from "../convex/fileText";
 import { sigma } from "../convex/sigma";
+import { closestSentence, sentencesOf } from "../src/components/files/sentences";
 import { SigmaChatMessage } from "../src/components/sigma/chat-message";
 import { freePlan } from "../src/config/subscription";
 import { fetchAuthQuery } from "../src/lib/auth-server";
@@ -96,7 +97,7 @@ test("an uploaded PDF is read, and found with its page", async () => {
     {
       fileId: file.id,
       fileName: "handbook.pdf",
-      link: `/dashboard/files/${file.id}#page=3`,
+      link: `/dashboard/files/${file.id}?passage=1`,
       page: 3,
       text: "Refunds take 14 days.",
     },
@@ -284,10 +285,65 @@ test("the page is given no address that works without signing in", async () => {
   expect(shown).not.toContain(storageId);
 });
 
+test("the text of a file is only shown to its workspace", async () => {
+  const w = await world();
+  const file = await w.upload(
+    "handbook.pdf",
+    makePdf(["Welcome.", "Refunds take 14 days."]),
+  );
+  const read = (user: World["alice"], from = 0) =>
+    user.as.query(api.files.listPassages, {
+      fileId: file.id,
+      from,
+      paginationOpts: { numItems: 10, cursor: null },
+    });
+  const refunds = { position: 1, page: 2, text: "Refunds take 14 days." };
+  expect((await read(w.alice)).page).toEqual([
+    { position: 0, page: 1, text: "Welcome." },
+    refunds,
+  ]);
+  expect((await read(w.alice, 1)).page).toEqual([refunds]);
+  expect(await w.alice.as.query(api.files.listOpenings, {})).toEqual([
+    { id: file.id, text: "Welcome." },
+  ]);
+
+  await expect(read(w.bob)).rejects.toThrow("File not found");
+  expect(await w.bob.as.query(api.files.listOpenings, {})).toEqual([]);
+  await expect(
+    w.t.query(api.files.listPassages, {
+      fileId: file.id,
+      from: 0,
+      paginationOpts: { numItems: 10, cursor: null },
+    }),
+  ).rejects.toThrow("Unauthorized");
+});
+
+test("a source marks the sentence that fits the claim", () => {
+  const text = [
+    "Refunds",
+    "Customers can ask for a refund within 30 days of buying, e.g. by email. After",
+    "30 days, offer credit towards a future invoice.",
+    "1. Pay it back to the original card within 5 working days.",
+  ].join("\n");
+  const marked = (claim: string) => {
+    const index = closestSentence(text, claim);
+    if (index === null) return null;
+    const { start, end } = sentencesOf(text)[index];
+    return text.slice(start, end);
+  };
+  expect(marked("The money is back on the card in 5 working days")).toBe(
+    "1. Pay it back to the original card within 5 working days.",
+  );
+  expect(marked("After that you offer credit for a future invoice")).toBe(
+    "After\n30 days, offer credit towards a future invoice.",
+  );
+  expect(marked("Something else entirely")).toBeNull();
+});
+
 test("a file is passed on without its storage address", async () => {
-  const { GET } = await import("../src/app/dashboard/files/[fileId]/route");
+  const { GET } = await import("../src/app/dashboard/files/[fileId]/original/route");
   const open = () =>
-    GET(new Request("http://localhost:3000/dashboard/files/f1"), {
+    GET(new Request("http://localhost:3000/dashboard/files/f1/original"), {
       params: Promise.resolve({ fileId: "f1" }),
     });
   const url = "https://storage.example/secret";
@@ -407,7 +463,7 @@ describe("without an AI key", () => {
     expect(text).toContain("These passages");
     expect(html).toContain("Refunds take 14 days.");
     expect(html).toContain("handbook.pdf");
-    expect(html).toContain(`href="/dashboard/files/${fileId}#page=3"`);
+    expect(html).toContain(`href="/dashboard/files/${fileId}?passage=0.0"`);
 
     await w.alice.as.mutation(api.files.deleteFile, { fileId });
     await storeFile(w.t, w.alice, "other.txt", "Parking is free.");
@@ -499,7 +555,7 @@ describe("with a model", () => {
     const { fileId } = await storeFile(
       w.t, w.alice, "handbook.pdf", "Refunds take 14 days.", { page: 3 },
     );
-    const link = `/dashboard/files/${fileId}#page=3`;
+    const link = `/dashboard/files/${fileId}?passage=0`;
     const { sent } = useModel({
       contentSteps: [
         [callOf("searchFiles", { query: "refund" })],
@@ -516,7 +572,7 @@ describe("with a model", () => {
       expect(answered).toContain(known);
     }
     expect((await lastAnswer(c)).html).toMatch(
-      new RegExp(`href="${link}"[^>]*>handbook.pdf</a>`),
+      new RegExp(`href="${link.replace("?", "\\?")}\\.0"[^>]*>handbook.pdf</a>`),
     );
   });
 
@@ -597,6 +653,50 @@ describe("with a model", () => {
     expect(next.sent()[0]).toContain("What is the code?");
     expect(next.sent()[0]).not.toContain("4711");
   });
+});
+
+test("sources are numbered in the order of the answer", () => {
+  const passage = (position: number, text: string) => ({
+    fileId: "f1",
+    fileName: "handbook.pdf",
+    link: `/dashboard/files/f1?passage=${position}`,
+    page: position + 1,
+    text,
+  });
+  const cite = (position: number) =>
+    `[handbook.pdf](/dashboard/files/f1?passage=${position})`;
+  const html = renderToStaticMarkup(
+    <SigmaChatMessage
+      role="assistant"
+      parts={[
+        {
+          type: "tool-searchFiles",
+          state: "output-available",
+          input: { query: "refund" },
+          output: {
+            passages: [
+              passage(0, "Welcome. Refunds take 14 days."),
+              passage(4, "Refunds go to the card."),
+            ],
+            stillReading: 0,
+          },
+        },
+        {
+          type: "text",
+          text: `They go to the card ${cite(4)}. Refunds take 14 days ${cite(0)}. To the card ${cite(4)}.`,
+        },
+      ]}
+    />,
+  );
+  const numbers = [...html.matchAll(/aria-label="Source (\d): ([^"]+)"/g)];
+  expect(numbers.map(([, number, where]) => `${number} ${where}`)).toEqual([
+    "1 handbook.pdf, page 5",
+    "2 handbook.pdf, page 1",
+    "1 handbook.pdf, page 5",
+  ]);
+  // The second sentence of the first passage.
+  expect(html).toContain('href="/dashboard/files/f1?passage=0.1"');
+  expect(html.match(/<li/g)).toHaveLength(2);
 });
 
 test("an image in an answer is not loaded", () => {

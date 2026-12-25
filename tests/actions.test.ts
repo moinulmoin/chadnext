@@ -737,6 +737,22 @@ test("the activity log says who, what, on what and the result", async () => {
   );
 });
 
+test("the activity log names a record while it exists, in its workspace only", async () => {
+  const w = await world();
+  const page = { paginationOpts: { numItems: 20, cursor: null } };
+  const names = async (who = w.alice) =>
+    (await who.as.query(api.activity.list, page)).page.map(
+      ({ targetName }) => targetName,
+    );
+  await w.bob.as.mutation(api.runs.deleteRun, { runId: w.runId });
+  expect(await names(w.bob)).toEqual([undefined]);
+
+  await w.alice.as.mutation(api.runs.retryRun, { runId: w.runId });
+  expect(await names()).toEqual(["SECRET existing instruction"]);
+  await w.alice.as.mutation(api.runs.deleteRun, { runId: w.runId });
+  expect(await names()).toEqual([undefined, undefined]);
+});
+
 test.each(everyCall)(
   "the log of $name by $kind holds no prompt or output",
   async ({ name, kind }) => {

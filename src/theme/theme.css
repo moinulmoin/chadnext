@@ -1,0 +1,20 @@
+/* The look of the app. Change these values and every page follows; the two
+   typefaces are next to this file, in fonts.ts. See content/docs/theme.mdx. */
+:root {
+  /* Marks what needs the person: requests to answer, and the main button. */
+  --brand: oklch(0.84 0.165 84);
+  /* Text on top of --brand. */
+  --brand-foreground: oklch(0.24 0.04 82);
+  /* The brand colour as text on the page, so dark enough to read. */
+  --brand-text: oklch(0.47 0.095 72);
+  /* Tints every grey, 0 to 360. */
+  --hue: 82;
+  /* Corner size. */
+  --radius: 0.875rem;
+}
+
+.dark {
+  --brand: oklch(0.84 0.165 84);
+  --brand-foreground: oklch(0.24 0.04 82);
+  --brand-text: oklch(0.86 0.14 86);
+}

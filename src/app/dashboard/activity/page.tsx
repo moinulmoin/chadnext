@@ -3,23 +3,14 @@
 import Link from "next/link";
 import { usePaginatedQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { ArrowDown } from "lucide-react";
 
 import { api } from "../../../../convex/_generated/api";
-import { ActionResultBadge } from "@/components/shared/action-result-badge";
 import { callerName } from "@/components/shared/approval-card";
+import { LoadingTile, Page, Tile } from "@/components/shared/page";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { writeActions } from "@/config/actions";
 import { connectorActions } from "@/config/connectors"; // connectors
+import { cn, runTitle } from "@/lib/utils";
 
 const PAGE_SIZE = 25;
 
@@ -34,8 +25,36 @@ const labelOf = (action: Entry["action"]) => {
 const PAGES: Partial<Record<Entry["action"], string>> = {
   createRun: "/dashboard/runs",
   retryRun: "/dashboard/runs",
+  deleteRun: "/dashboard/runs",
   addFile: "/dashboard/files", // file-chat
+  deleteFile: "/dashboard/files", // file-chat
 };
+
+const RESULTS: Record<Entry["result"], string> = {
+  done: "Done",
+  waiting: "Asked you first",
+  denied: "You said no",
+  expired: "Not answered in time",
+  refused: "Not possible",
+  failed: "Did not work", // connectors
+};
+
+/** What it was about, by name. Something deleted has no name any more. */
+function Target({ entry }: { entry: Entry }) {
+  const { action, target, targetName } = entry;
+  const page = PAGES[action];
+  if (!target) return null;
+  if (!page) return <>{target}</>;
+  if (!targetName) return <>since deleted</>;
+  return (
+    <Link
+      href={`${page}/${encodeURIComponent(target)}`}
+      className="underline underline-offset-4 hover:text-foreground"
+    >
+      {runTitle(targetName)}
+    </Link>
+  );
+}
 
 export default function ActivityPage() {
   const { results, status, loadMore } = usePaginatedQuery(
@@ -45,104 +64,85 @@ export default function ActivityPage() {
   );
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Activity</h1>
-        <p className="text-sm text-muted-foreground">
-          Who did what in this workspace, and every
-          attempt that was denied or refused.
-        </p>
-      </div>
-
-      {results.length === 0 ? (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            {status === "LoadingFirstPage" ? "Loading activity..." : "No activity yet."}
-          </CardContent>
-        </Card>
+    <Page
+      title="Activity"
+      description="Who did what in this workspace, and everything that was asked for and not done."
+    >
+      {status === "LoadingFirstPage" ? (
+        <LoadingTile label="Loading activity" />
+      ) : results.length === 0 ? (
+        <Tile>
+          <h2 className="text-lg font-semibold">Nothing yet</h2>
+          <p className="mt-1 text-muted-foreground">
+            Everything you, Sigma or an agent changes is listed here.
+          </p>
+        </Tile>
       ) : (
-        <Card>
-          <CardContent className="px-0 pb-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="px-4">When</TableHead>
-                  <TableHead className="px-4">Who</TableHead>
-                  <TableHead className="px-4">Action</TableHead>
-                  <TableHead className="px-4">On</TableHead>
-                  <TableHead className="px-4">Result</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {results.map((entry) => (
-                  <TableRow key={entry._id}>
-                    <TableCell className="px-4 text-muted-foreground">
-                      {new Date(entry.at).toLocaleString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        hour: "numeric",
-                        minute: "2-digit",
-                        second: "2-digit",
-                      })}
-                    </TableCell>
-                    <TableCell className="px-4">
-                      {callerName(entry.caller, entry.userName)}
-                      {entry.caller.kind === "person" ? null : (
-                        <span className="text-muted-foreground">
-                          {" "}
-                          for {entry.userName}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell className="px-4">
-                      {labelOf(entry.action)}
-                    </TableCell>
-                    <TableCell className="px-4 font-mono text-xs">
-                      {!entry.target ? (
-                        "—"
-                      ) : !PAGES[entry.action] ? (
-                        entry.target
-                      ) : (
-                        <Link
-                          href={`${PAGES[entry.action]}/${encodeURIComponent(entry.target)}`}
-                          className="underline underline-offset-4"
-                        >
-                          {entry.target}
-                        </Link>
-                      )}
-                    </TableCell>
-                    <TableCell className="whitespace-normal px-4">
-                      <ActionResultBadge result={entry.result} />
-                      {entry.result === "done" && entry.hadApproval ? (
-                        <span className="ml-2 text-xs text-muted-foreground">
-                          approved by {entry.userName}
-                        </span>
-                      ) : null}
-                      {entry.reason ? (
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {entry.reason}
-                        </p>
-                      ) : null}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            {status === "CanLoadMore" ? (
-              <div className="flex justify-end border-t px-4 py-3">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => loadMore(PAGE_SIZE)}
-                >
-                  Load more
-                  <ArrowDown className="ml-2 h-4 w-4" />
-                </Button>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
+        <Tile className="py-2 sm:py-3">
+          <ul className="divide-y">
+            {results.map((entry) => (
+              <li
+                key={entry._id}
+                className="flex flex-wrap items-baseline gap-x-6 gap-y-1 py-3.5"
+              >
+                <div className="min-w-0 flex-1 basis-64">
+                  <p className="wrap-anywhere">
+                    <span className="font-medium">{labelOf(entry.action)}</span>
+                    {entry.target ? (
+                      <span className="text-muted-foreground">
+                        {": "}
+                        <Target entry={entry} />
+                      </span>
+                    ) : null}
+                  </p>
+                  <p className="text-[13px] text-muted-foreground wrap-anywhere">
+                    {callerName(entry.caller, entry.userName)}
+                    {entry.caller.kind === "person"
+                      ? null
+                      : ` for ${entry.userName}`}
+                    {", "}
+                    {new Date(entry.at).toLocaleString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                      second: "2-digit",
+                    })}
+                  </p>
+                </div>
+                <div className="text-sm sm:max-w-60 sm:text-right">
+                  <p
+                    className={cn(
+                      entry.result === "done"
+                        ? "text-muted-foreground"
+                        : "font-medium",
+                    )}
+                  >
+                    {RESULTS[entry.result]}
+                    {entry.result === "done" && entry.hadApproval
+                      ? `, approved by ${entry.userName}`
+                      : null}
+                  </p>
+                  {entry.reason ? (
+                    <p className="text-[13px] text-muted-foreground">
+                      {entry.reason}
+                    </p>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Tile>
       )}
-    </div>
+      {status === "CanLoadMore" || status === "LoadingMore" ? (
+        <Button
+          variant="outline"
+          disabled={status === "LoadingMore"}
+          onClick={() => loadMore(PAGE_SIZE)}
+        >
+          Show more
+        </Button>
+      ) : null}
+    </Page>
   );
 }

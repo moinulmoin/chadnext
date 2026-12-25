@@ -1,16 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useMutation } from "convex/react";
-import { Check, Loader2, ShieldAlert, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { writeActions } from "@/config/actions";
+import { creditCosts } from "@/config/subscription";
 import { api } from "../../../convex/_generated/api";
 import type { Approval } from "../../../convex/approvals";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { errorMessage, timeAgo } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 /** Tells apart two connections with the same name. */
 export const shortId = (connectionId: string) => connectionId.slice(4, 8);
@@ -27,34 +28,105 @@ export function callerName(caller: Approval["caller"], userName = "You") {
   }
 }
 
-/** Exactly what will run, with what an id in it stands for. */
-export function ApprovalRequest({ approval }: { approval: Approval }) {
+/** "Sigma wants to start a run" */
+export const askedFor = (approval: Approval) =>
+  writeActions[approval.action].label.toLowerCase();
+
+const COSTS: Partial<Record<Approval["action"], number>> = {
+  createRun: creditCosts.run,
+  retryRun: creditCosts.run,
+};
+
+/** What saying yes does, and what it costs. */
+function effectOf(action: Approval["action"]) {
+  const { effect } = writeActions[action];
+  const cost = COSTS[action];
+  return cost
+    ? `Uses ${cost} credit${cost === 1 ? "" : "s"}. ${effect}`
+    : effect;
+}
+
+/**
+ * Exactly what will run. An id is left out when there is a name for what it
+ * stands for; anything else an action was given is listed under it.
+ */
+export function ApprovalRequest({
+  approval,
+  className,
+}: {
+  approval: Approval;
+  className?: string;
+}) {
+  const { instruction, ...rest } = approval.args;
+  const main =
+    typeof instruction === "string" ? instruction : approval.summary;
+  const details = Object.entries(rest).filter(
+    ([name]) => !(approval.summary && name.endsWith("Id")),
+  );
   return (
-    <div className="space-y-1 rounded-md bg-background/60 px-3 py-2 text-sm">
-      {Object.entries(approval.args).map(([name, value]) => (
-        <p key={name} className="whitespace-pre-wrap break-words">
-          <span className="text-muted-foreground">{name}: </span>
-          {typeof value === "string" ? value : JSON.stringify(value)}
+    <>
+      {main ? (
+        <p className={cn("whitespace-pre-wrap wrap-anywhere", className)}>
+          {main}
+        </p>
+      ) : null}
+      {details.map(([name, value]) => (
+        <p key={name} className="mt-1 text-sm whitespace-pre-wrap wrap-anywhere">
+          {name}: {typeof value === "string" ? value : JSON.stringify(value)}
         </p>
       ))}
-      {approval.summary ? (
-        <p className="break-words text-muted-foreground">
-          “{approval.summary}”
-        </p>
+    </>
+  );
+}
+
+/** What became of a request, once it has been answered. */
+export function ApprovalOutcome({ approval }: { approval: Approval }) {
+  const { action, status, reason, resultId } = approval;
+  const isDone = status === "done";
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <span className="inline-flex items-center gap-1.5 font-medium">
+        {isDone ? (
+          <Check className="size-4 text-brand-text" />
+        ) : (
+          <X className="size-4 text-muted-foreground" />
+        )}
+        {isDone
+          ? writeActions[action].done
+          : status === "denied"
+            ? "You said no. Nothing changed."
+            : status === "expired"
+              ? "Not answered in time. Nothing changed."
+              : `Could not be done. ${reason ?? ""}`}
+      </span>
+      {isDone && (action === "createRun" || action === "retryRun") ? (
+        <Link
+          href={`/dashboard/runs/${resultId}`}
+          className="font-medium text-brand-text underline underline-offset-4"
+        >
+          Open the run
+        </Link>
       ) : null}
     </div>
   );
 }
 
-const RESULTS: Partial<Record<Approval["status"], string>> = {
-  done: "Approved and done",
-  denied: "Denied. Nothing was changed.",
-  expired: "This request had expired. Nothing was changed.",
-};
-
-export function ApprovalCard({ approval }: { approval: Approval }) {
+/**
+ * Something is waiting for the person. The brand colour marks this and the
+ * main button, and nothing else.
+ */
+export function ApprovalCard({
+  approval,
+  compact = false,
+}: {
+  approval: Approval;
+  /** For the narrow column next to the page. */
+  compact?: boolean;
+}) {
   const decide = useMutation(api.approvals.decide);
   const [isBusy, setIsBusy] = useState(false);
+  const { yes, no, done } = writeActions[approval.action];
+  const who = callerName(approval.caller);
 
   const handleDecision = async (approve: boolean) => {
     setIsBusy(true);
@@ -64,64 +136,69 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
         approve,
       });
       if (status === "refused") {
-        toast.error("Approved, but it could not be done", {
-          description: reason,
-        });
+        toast.error("That could not be done", { description: reason });
+      } else if (status === "expired") {
+        toast.error("This request had expired. Nothing changed.");
       } else {
-        toast.success(RESULTS[status]);
+        toast.success(status === "done" ? done : "Nothing changed");
       }
     } catch (error) {
-      toast.error(errorMessage(error, "Failed to record your decision."));
+      toast.error(errorMessage(error, "Your answer could not be saved."));
     } finally {
       setIsBusy(false);
     }
   };
 
   return (
-    <Card className="border-amber-500/40 bg-amber-500/5">
-      <CardContent className="space-y-3 py-4">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-500" />
-          {callerName(approval.caller)} asks to:{" "}
-          {writeActions[approval.action].label.toLowerCase()}
-        </div>
-        <ApprovalRequest approval={approval} />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">
-            Asked {timeAgo(approval.requestedAt)}. Expires{" "}
-            {new Date(approval.expiresAt).toLocaleString("en-US", {
-              month: "short",
-              day: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-            })}
-            . Nothing happens until you approve.
-          </p>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={isBusy}
-              onClick={() => handleDecision(false)}
-            >
-              <X className="mr-1 h-3.5 w-3.5" />
-              Deny
-            </Button>
-            <Button
-              size="sm"
-              disabled={isBusy}
-              onClick={() => handleDecision(true)}
-            >
-              {isBusy ? (
-                <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Check className="mr-1 h-3.5 w-3.5" />
-              )}
-              Approve
-            </Button>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+    <section
+      aria-label={`${who} wants to ${askedFor(approval)}`}
+      className={cn(
+        "flex flex-col rounded-2xl bg-primary text-primary-foreground",
+        compact ? "p-4" : "p-5 sm:p-6",
+      )}
+    >
+      <p className="text-sm wrap-anywhere">
+        {who} wants to {askedFor(approval)}
+      </p>
+      <ApprovalRequest
+        approval={approval}
+        className={cn(
+          "mt-1 font-heading leading-snug font-semibold",
+          (approval.args.instruction ?? approval.summary ?? "").length > 160
+            ? "text-base"
+            : compact
+              ? "text-lg"
+              : "text-xl sm:text-2xl",
+        )}
+      />
+      <p className="mt-1.5 text-sm">
+        {effectOf(approval.action)} Expires{" "}
+        {new Date(approval.expiresAt).toLocaleString("en-US", {
+          weekday: "short",
+          hour: "numeric",
+          minute: "2-digit",
+        })}
+        .
+      </p>
+      <div className="mt-auto flex flex-wrap gap-2 pt-4">
+        <Button
+          size="lg"
+          className="bg-primary-foreground px-5 text-(--brand) hover:bg-primary-foreground/85"
+          disabled={isBusy}
+          onClick={() => handleDecision(true)}
+        >
+          {yes}
+        </Button>
+        <Button
+          size="lg"
+          variant="ghost"
+          className="hover:bg-primary-foreground/12 hover:text-primary-foreground dark:hover:bg-primary-foreground/12"
+          disabled={isBusy}
+          onClick={() => handleDecision(false)}
+        >
+          {no}
+        </Button>
+      </div>
+    </section>
   );
 }

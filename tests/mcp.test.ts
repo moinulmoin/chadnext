@@ -589,7 +589,7 @@ test("an agent can list, search and read files, of its workspace only", async ()
       {
         file_id: fileId,
         file_name: "handbook.pdf",
-        url: `${url}#page=3`,
+        url: `${url}?passage=0`,
         page: 3,
         text: "Refunds take 14 days.",
       },
