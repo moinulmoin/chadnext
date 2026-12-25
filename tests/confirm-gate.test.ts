@@ -6,6 +6,7 @@ import type { Id } from "../convex/_generated/dataModel";
 import { sigma } from "../convex/sigma";
 import { creditCosts, freePlan } from "../src/config/subscription";
 import { balance, setup, signIn, spendAll } from "./convex";
+import { storeFile } from "./files"; // file-chat
 
 // Sigma's side of the Confirm Gate: its tools, and what the chat does after a
 // decision. The rules themselves are covered in actions.test.ts.
@@ -18,7 +19,11 @@ afterEach(() => {
 });
 
 type Test = ReturnType<typeof setup>;
-type GatedTool = "createRun" | "retryRun" | "deleteRun";
+type GatedTool =
+  | "deleteFile" // file-chat
+  | "createRun"
+  | "retryRun"
+  | "deleteRun";
 
 async function world() {
   const t = setup();
@@ -40,15 +45,24 @@ async function world() {
         createdAt: Date.now(),
       }),
     );
-  return { t, alice, bob, threadId, runId: await addRun(), addRun };
+  return {
+    ...(await storeFile(t, alice, "notes.txt", "Existing file")), // file-chat
+    t,
+    alice,
+    bob,
+    threadId,
+    runId: await addRun(),
+    addRun,
+  };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
 
-const inputs = (runId: Id<"runs">) => ({
+const inputs = (w: World) => ({
+  deleteFile: { fileId: w.fileId }, // file-chat
   createRun: { instruction: "Written by Sigma" },
-  retryRun: { runId },
-  deleteRun: { runId },
+  retryRun: { runId: w.runId },
+  deleteRun: { runId: w.runId },
 });
 
 const runs = (t: Test) => t.run((ctx) => ctx.db.query("runs").collect());
@@ -58,6 +72,7 @@ const appData = (t: Test) =>
   t.run(async (ctx) => ({
     runs: await ctx.db.query("runs").collect(),
     credits: await ctx.db.query("creditLedger").collect(),
+    files: await ctx.db.query("files").collect(), // file-chat
   }));
 
 /** Half of a tool: what the agent calls before and after an approval. */
@@ -65,7 +80,7 @@ async function callTool(
   w: World,
   toolName: GatedTool,
   step: "ask" | "execute",
-  { userId = w.alice.userId, input = inputs(w.runId)[toolName] as object } = {},
+  { userId = w.alice.userId, input = inputs(w)[toolName] as object } = {},
 ) {
   // The slice of the action context the gated tools use.
   const ctx = {
@@ -94,7 +109,12 @@ async function requestApproval(w: World, toolName: GatedTool) {
 const decide = (w: World, approvalId: Id<"approvals">, approve: boolean) =>
   w.alice.as.mutation(api.approvals.decide, { approvalId, approve });
 
-const gated: GatedTool[] = ["createRun", "retryRun", "deleteRun"];
+const gated: GatedTool[] = [
+  "deleteFile", // file-chat
+  "createRun",
+  "retryRun",
+  "deleteRun",
+];
 const WAITING = "waiting for a person to approve it";
 const DENIED = "The request was denied";
 const refusal = (note: string) => ({
@@ -146,8 +166,14 @@ test.each(gated)("%s runs once when approved", async (toolName) => {
   await decide(w, approvalId, true);
   expect(await appData(w.t)).toEqual(after);
   expect(after.runs).toHaveLength(
-    { createRun: 2, retryRun: 1, deleteRun: 0 }[toolName],
+    {
+      deleteFile: 1, // file-chat
+      createRun: 2,
+      retryRun: 1,
+      deleteRun: 0,
+    }[toolName],
   );
+  expect(after.files).toHaveLength(toolName === "deleteFile" ? 0 : 1); // file-chat
 });
 
 test("a tool cannot act for a user who does not own the thread", async () => {

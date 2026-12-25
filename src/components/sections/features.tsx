@@ -56,7 +56,7 @@ export function FeaturesSection() {
           <FeatureCard
             icon={Bot}
             title="Sigma, the in-app assistant"
-            description="Seven tools scoped to the signed-in user. Reads answer instantly from live Convex data; every write pauses at the Confirm Gate — nothing changes until someone clicks Approve, and denial has zero data side-effects. With memory and generative UI, answers render as live cards, not prose."
+            description="Tools scoped to the signed-in user. Reads answer instantly from live Convex data; every write pauses at the Confirm Gate — nothing changes until someone clicks Approve, and denial has zero data side-effects. With memory and generative UI, answers render as live cards, not prose."
             className="h-full"
           >
             {/* Confirm Gate mock */}

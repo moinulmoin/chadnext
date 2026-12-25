@@ -20,6 +20,7 @@ export const limiter = new RateLimiter(components.rateLimiter, {
     period: HOUR,
     capacity: 30,
   },
+  fileUpload: { kind: "token bucket", rate: 200, period: HOUR }, // file-chat
   // Sigma assistant messages, branched by plan at send time (the rate
   // limiter's TS types don't allow per-call config overrides for named
   // limits, so each plan gets its own named bucket).

@@ -19,6 +19,8 @@ import type * as connections from "../connections.js";
 import type * as credits from "../credits.js";
 import type * as crons from "../crons.js";
 import type * as email from "../email.js";
+import type * as fileText from "../fileText.js";
+import type * as files from "../files.js";
 import type * as http from "../http.js";
 import type * as mcp from "../mcp.js";
 import type * as membership from "../membership.js";
@@ -49,6 +51,8 @@ declare const fullApi: ApiFromModules<{
   credits: typeof credits;
   crons: typeof crons;
   email: typeof email;
+  fileText: typeof fileText;
+  files: typeof files;
   http: typeof http;
   mcp: typeof mcp;
   membership: typeof membership;

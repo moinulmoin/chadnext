@@ -21,6 +21,13 @@ import { writeActions } from "@/config/actions";
 
 const PAGE_SIZE = 25;
 
+/** Where to see what an action wrote; deleted things have no page. */
+const PAGES: Partial<Record<keyof typeof writeActions, string>> = {
+  createRun: "/dashboard/runs",
+  retryRun: "/dashboard/runs",
+  addFile: "/dashboard/files", // file-chat
+};
+
 export default function ActivityPage() {
   const { results, status, loadMore } = usePaginatedQuery(
     api.activity.list,
@@ -84,11 +91,11 @@ export default function ActivityPage() {
                     <TableCell className="px-4 font-mono text-xs">
                       {!entry.target ? (
                         "—"
-                      ) : entry.action === "deleteRun" ? (
+                      ) : !PAGES[entry.action] ? (
                         entry.target
                       ) : (
                         <Link
-                          href={`/dashboard/runs/${encodeURIComponent(entry.target)}`}
+                          href={`${PAGES[entry.action]}/${encodeURIComponent(entry.target)}`}
                           className="underline underline-offset-4"
                         >
                           {entry.target}

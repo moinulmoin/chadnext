@@ -7,6 +7,7 @@ import { mcp } from "../convex/mcp";
 import { writeActions } from "../src/config/actions";
 import { agentAccess } from "../src/config/agents";
 import { setup, signIn, spendAll } from "./convex";
+import { storeFile } from "./files"; // file-chat
 import {
   call,
   callTool,
@@ -29,7 +30,14 @@ afterEach(() => {
 });
 
 const MINUTE = 60 * 1000;
-const READ_TOOLS = ["list_runs", "get_run", "get_usage", "check_request"];
+const FILE_TOOLS = ["list_files", "search_files", "read_file"]; // file-chat
+const READ_TOOLS = [
+  ...FILE_TOOLS, // file-chat
+  "list_runs",
+  "get_run",
+  "get_usage",
+  "check_request",
+];
 const WRITE_TOOLS = ["create_run", "retry_run", "delete_run"];
 const NOT_CONNECTED = "The agent that asked was disconnected.";
 
@@ -555,11 +563,61 @@ test("results are small and hold only what is listed", async () => {
   });
 });
 
+// file-chat: start
+test("an agent can list, search and read files, of its workspace only", async () => {
+  const w = await world();
+  const { fileId } = await storeFile(
+    w.t,
+    w.alice,
+    "handbook.pdf",
+    "Refunds take 14 days.",
+    { page: 3 },
+  );
+  const url = `http://localhost:3000/dashboard/files/${fileId}`;
+  const { token } = await connect(w.t, w.alice);
+
+  const file = {
+    id: fileId,
+    name: "handbook.pdf",
+    status: "ready",
+    uploaded_at: expect.any(String),
+    url,
+  };
+  expect(await call(w.t, token, "list_files")).toEqual({ files: [file], total: 1 });
+  expect(await call(w.t, token, "search_files", { query: "refund" })).toEqual({
+    passages: [
+      {
+        file_id: fileId,
+        file_name: "handbook.pdf",
+        url: `${url}#page=3`,
+        page: 3,
+        text: "Refunds take 14 days.",
+      },
+    ],
+  });
+  expect(await call(w.t, token, "read_file", { file_id: fileId })).toEqual({
+    ...file,
+    text: "Refunds take 14 days.",
+  });
+
+  const { token: bobs } = await connect(w.t, w.bob);
+  expect(await call(w.t, bobs, "list_files")).toEqual({ files: [], total: 0 });
+  expect(await call(w.t, bobs, "search_files", { query: "refund" })).toEqual({
+    passages: [],
+  });
+  expect(await call(w.t, bobs, "read_file", { file_id: fileId })).toEqual({
+    error: expect.stringContaining("File not found"),
+  });
+});
+// file-chat: end
+
 test("every action that writes is a tool that needs write access", () => {
   const tools = Object.entries(mcp.options.tools);
   const writing = tools.filter(([, tool]) => tool.scope === "write");
   expect(writing.map(([name]) => name)).toEqual(WRITE_TOOLS);
-  expect(writing).toHaveLength(Object.keys(writeActions).length);
+  expect(writing).toHaveLength(
+    Object.values(writeActions).filter((action) => !("overMcp" in action)).length,
+  );
   for (const [, tool] of tools) {
     expect(tool.annotations?.readOnlyHint).toBe(tool.scope === "read");
   }

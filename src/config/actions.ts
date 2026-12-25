@@ -23,9 +23,26 @@ export const writeActions = {
     label: "Delete a run",
     needsApproval: { person: false, sigma: true, agent: true },
   },
+  // file-chat: start
+  addFile: {
+    label: "Upload a file",
+    needsApproval: { person: false, sigma: true, agent: true },
+    overMcp: false,
+  },
+  deleteFile: {
+    label: "Delete a file",
+    needsApproval: { person: false, sigma: true, agent: true },
+    overMcp: false,
+  },
+  // file-chat: end
 } as const satisfies Record<
   string,
-  { label: string; needsApproval: Record<CallerKind, boolean> }
+  {
+    label: string
+    needsApproval: Record<CallerKind, boolean>
+    /** false: outside agents have no tool for it (convex/mcp.ts). */
+    overMcp?: false
+  }
 >
 
 export type WriteActionName = keyof typeof writeActions
