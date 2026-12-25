@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api } from "../convex/_generated/api";
 import { creditCosts, freePlan, proPlan } from "../src/config/subscription";
+import { doneId } from "../src/lib/utils";
 import { balance, setup, signIn, spendAll } from "./convex";
 
 // A Standard Webhooks secret, as Polar generates them since September 2026.
@@ -109,7 +110,8 @@ async function world() {
       return { plan, balance };
     },
     billing: () => alice.as.query(api.billing.getSubscription, {}),
-    run: () => alice.as.mutation(api.runs.createRun, { instruction: "Go" }),
+    run: async () =>
+      doneId(await alice.as.mutation(api.runs.createRun, { instruction: "Go" })),
   };
 }
 

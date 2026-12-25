@@ -16,20 +16,15 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import {
-  isMember,
-  requireMember,
-  requireViewer,
-  requireWorkspace,
-  scopeArgs,
-  type Scope,
-} from "./access";
+import { requireViewer, requireWorkspace } from "./access";
+import { outcomeValidator, writeAction, type Outcome } from "./actions";
 import {
   aiProvider,
   defaultModelId,
   resolveLanguageModel,
 } from "./aiConfig";
 import { chargeCredits, refundCredits } from "./credits";
+import { isMember, readAction, type Actor } from "./membership";
 import { limiter } from "./rateLimiter";
 
 const MAX_INSTRUCTION_LENGTH = 2000;
@@ -62,7 +57,6 @@ const runValidator = v.object({
   completedAt: v.optional(v.number()),
   attempt: v.number(),
   startedAt: v.optional(v.number()),
-  requestId: v.optional(v.string()),
   isSeed: v.optional(v.boolean()),
 });
 
@@ -72,39 +66,32 @@ const statsValidator = v.object({
   tokensThisMonth: v.number(),
 });
 
-type RunScope = Scope & { runId: Id<"runs"> };
-
-/** A run in this workspace, for a member of it. */
-async function requireRun(ctx: QueryCtx, { runId, ...scope }: RunScope) {
-  const run = await ctx.db.get(runId);
-  if (
-    !run ||
-    run.workspaceId !== scope.workspaceId ||
-    !(await isMember(ctx, scope))
-  ) {
+/** A run in this workspace. Sigma and agents can send anything as an id. */
+async function requireRun(
+  ctx: QueryCtx,
+  { workspaceId, runId }: { workspaceId: Id<"workspaces">; runId: string },
+) {
+  const id = ctx.db.normalizeId("runs", runId);
+  const run = id && (await ctx.db.get(id));
+  if (!run || run.workspaceId !== workspaceId) {
     throw new ConvexError("Run not found");
   }
   return run;
 }
 
-/** Where the signed-in user reaches this run, or null if they may not. */
-async function viewerRunScope(
-  ctx: QueryCtx,
-  runId: Id<"runs">,
-): Promise<RunScope | null> {
+const person = { kind: "person" } as const;
+
+/**
+ * The signed-in user in this run's workspace. When they may not see the run,
+ * it is their own workspace, where the attempt is then refused and logged.
+ */
+async function viewerOfRun(ctx: QueryCtx, runId: Id<"runs">): Promise<Actor> {
   const { _id: userId } = await requireViewer(ctx);
   const run = await ctx.db.get(runId);
-  if (!run) return null;
-  const scope = { workspaceId: run.workspaceId, userId };
-  return (await isMember(ctx, scope)) ? { ...scope, runId } : null;
-}
-
-async function requireViewerRunScope(ctx: QueryCtx, runId: Id<"runs">) {
-  const scope = await viewerRunScope(ctx, runId);
-  if (!scope) {
-    throw new ConvexError("Run not found");
-  }
-  return scope;
+  const scope = run && { workspaceId: run.workspaceId, userId };
+  return scope && (await isMember(ctx, scope))
+    ? { ...scope, caller: person }
+    : { ...(await requireWorkspace(ctx)), caller: person };
 }
 
 const chargeKey = (run: { _id: Id<"runs">; attempt: number }) =>
@@ -155,9 +142,17 @@ export const list = query({
 export const get = query({
   args: { runId: v.id("runs") },
   returns: v.union(runValidator, v.null()),
-  handler: async (ctx, args) => {
-    const scope = await viewerRunScope(ctx, args.runId);
-    return scope && (await ctx.db.get(scope.runId));
+  handler: async (ctx, args): Promise<Doc<"runs"> | null> => {
+    const { _id: userId } = await requireViewer(ctx);
+    const run = await ctx.db.get(args.runId);
+    if (!run) return null;
+    const scope = { workspaceId: run.workspaceId, userId };
+    if (!(await isMember(ctx, scope))) return null;
+    return await ctx.runQuery(internal.runs.getRunInternal, {
+      ...scope,
+      caller: person,
+      ...args,
+    });
   },
 });
 
@@ -165,8 +160,10 @@ export const getStats = query({
   args: {},
   returns: statsValidator,
   handler: async (ctx): Promise<Infer<typeof statsValidator>> => {
-    const scope = await requireWorkspace(ctx);
-    return await ctx.runQuery(internal.runs.getStatsInternal, scope);
+    return await ctx.runQuery(internal.runs.getStatsInternal, {
+      ...(await requireWorkspace(ctx)),
+      caller: person,
+    });
   },
 });
 
@@ -176,23 +173,11 @@ export const createRun = mutation({
     /** Any unique string; sending it again returns the same run. */
     requestId: v.optional(v.string()),
   },
-  returns: v.id("runs"),
-  handler: async (ctx, args): Promise<Id<"runs">> => {
-    const scope = await requireWorkspace(ctx);
-
-    // Abuse guard independent of credits (30/hour).
-    const status = await limiter.limit(ctx, "runCreation", {
-      key: scope.workspaceId,
-      throws: false,
-    });
-    if (!status.ok) {
-      throw new ConvexError(
-        "Too many runs created in the last hour — try again a bit later.",
-      );
-    }
-
+  returns: outcomeValidator,
+  handler: async (ctx, args): Promise<Outcome> => {
     return await ctx.runMutation(internal.runs.createRunInternal, {
-      ...scope,
+      ...(await requireWorkspace(ctx)),
+      caller: person,
       ...args,
     });
   },
@@ -200,19 +185,25 @@ export const createRun = mutation({
 
 export const retryRun = mutation({
   args: { runId: v.id("runs") },
-  returns: v.null(),
-  handler: async (ctx, args): Promise<null> => {
-    const scope = await requireViewerRunScope(ctx, args.runId);
-    return await ctx.runMutation(internal.runs.retryRunInternal, scope);
+  returns: outcomeValidator,
+  handler: async (ctx, args): Promise<Outcome> => {
+    const actor = await viewerOfRun(ctx, args.runId);
+    return await ctx.runMutation(internal.runs.retryRunInternal, {
+      ...actor,
+      ...args,
+    });
   },
 });
 
 export const deleteRun = mutation({
   args: { runId: v.id("runs") },
-  returns: v.null(),
-  handler: async (ctx, args): Promise<null> => {
-    const scope = await requireViewerRunScope(ctx, args.runId);
-    return await ctx.runMutation(internal.runs.deleteRunInternal, scope);
+  returns: outcomeValidator,
+  handler: async (ctx, args): Promise<Outcome> => {
+    const actor = await viewerOfRun(ctx, args.runId);
+    return await ctx.runMutation(internal.runs.deleteRunInternal, {
+      ...actor,
+      ...args,
+    });
   },
 });
 
@@ -224,7 +215,7 @@ export const deleteRun = mutation({
  * reaper's terminal states can never be overwritten by a late finisher.
  */
 async function runRunLoop(ctx: ActionCtx, runId: Id<"runs">): Promise<null> {
-  const run = await ctx.runQuery(internal.runs.getRunInternal, { runId });
+  const run = await ctx.runQuery(internal.runs.loadRun, { runId });
   if (!run || run.status !== "queued") {
     return null; // Deleted, or already claimed/finished — nothing to do.
   }
@@ -295,7 +286,7 @@ export const processRun = action({
 });
 
 /**
- * Scheduler path (Sigma's gated createRun/retryRun, the stuck-run reaper):
+ * Scheduler path (new and retried runs, the stuck-run reaper):
  * no viewer context — the run document itself identifies the owner, and the
  * claim in runRunLoop makes concurrent invocations safe.
  */
@@ -307,20 +298,17 @@ export const processRunInternal = internalAction({
   },
 });
 
-/**
- * Business logic below is owned by runs.ts and takes an explicit scope so
- * both the UI path (auth-derived) and the Sigma path (Confirm-Gate-approved,
- * scheduler-invoked) reuse it without duplication.
- */
+// ---------------------------------------------------------------------------
+// Actions: the website, Sigma and outside agents all call these. The rules are
+// in convex/actions.ts.
+// ---------------------------------------------------------------------------
 
-export const getStatsInternal = internalQuery({
-  args: scopeArgs,
-  returns: statsValidator,
-  handler: async (ctx, scope) => {
-    await requireMember(ctx, scope);
+export const getStatsInternal = readAction({
+  args: {},
+  handler: async (ctx, { workspaceId }): Promise<Infer<typeof statsValidator>> => {
     const runs = await ctx.db
       .query("runs")
-      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", scope.workspaceId))
+      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", workspaceId))
       .collect();
 
     const monthStart = startOfUtcMonth();
@@ -336,46 +324,43 @@ export const getStatsInternal = internalQuery({
   },
 });
 
-export const listRecentInternal = internalQuery({
-  args: { ...scopeArgs, limit: v.number() },
-  returns: v.array(runValidator),
-  handler: async (ctx, { limit, ...scope }) => {
-    await requireMember(ctx, scope);
-    return await ctx.db
+export const listRecentInternal = readAction({
+  args: { limit: v.number() },
+  handler: (ctx, { workspaceId, limit }): Promise<Doc<"runs">[]> =>
+    ctx.db
       .query("runs")
-      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", scope.workspaceId))
+      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", workspaceId))
       .order("desc")
-      .take(limit);
-  },
+      .take(limit),
 });
 
-export const createRunInternal = internalMutation({
-  args: {
-    ...scopeArgs,
-    instruction: v.string(),
-    requestId: v.optional(v.string()),
-  },
-  returns: v.id("runs"),
-  handler: async (ctx, { workspaceId, userId, requestId, ...args }) => {
-    await requireMember(ctx, { workspaceId, userId });
+export const getRunInternal = readAction({
+  args: { runId: v.string() },
+  handler: (ctx, args): Promise<Doc<"runs">> => requireRun(ctx, args),
+});
 
-    if (requestId !== undefined) {
-      const existing = await ctx.db
-        .query("runs")
-        .withIndex("by_workspaceId_and_requestId", (q) =>
-          q.eq("workspaceId", workspaceId).eq("requestId", requestId),
-        )
-        .unique();
-      if (existing) return existing._id;
-    }
-
-    const instruction = args.instruction.trim();
-    if (instruction.length < 1 || instruction.length > MAX_INSTRUCTION_LENGTH) {
+export const createRunInternal = writeAction({
+  action: "createRun",
+  args: { instruction: v.string() },
+  credits: creditCosts.run,
+  check: async (ctx, { workspaceId, instruction }) => {
+    const length = instruction.trim().length;
+    if (length < 1 || length > MAX_INSTRUCTION_LENGTH) {
       throw new ConvexError(
         `Instruction must be between 1 and ${MAX_INSTRUCTION_LENGTH} characters.`,
       );
     }
-
+    // Abuse guard independent of credits (30/hour).
+    const { ok } = await limiter.check(ctx, "runCreation", { key: workspaceId });
+    if (!ok) {
+      throw new ConvexError(
+        "Too many runs created in the last hour — try again a bit later.",
+      );
+    }
+  },
+  write: async (ctx, { workspaceId, userId, ...args }) => {
+    await limiter.limit(ctx, "runCreation", { key: workspaceId, throws: true });
+    const instruction = args.instruction.trim();
     const runId = await ctx.db.insert("runs", {
       workspaceId,
       userId,
@@ -386,9 +371,7 @@ export const createRunInternal = internalMutation({
       model: defaultModelId(),
       createdAt: Date.now(),
       attempt: 1,
-      requestId,
     });
-    // Throws when there are not enough credits, which undoes the insert.
     await chargeCredits(ctx, {
       workspaceId,
       amount: creditCosts.run,
@@ -396,19 +379,25 @@ export const createRunInternal = internalMutation({
       description: `Run: ${instruction.slice(0, 80)}`,
       runId,
     });
+    await ctx.scheduler.runAfter(0, internal.runs.processRunInternal, { runId });
     return runId;
   },
 });
 
-export const retryRunInternal = internalMutation({
-  args: { ...scopeArgs, runId: v.id("runs") },
-  returns: v.null(),
-  handler: async (ctx, args) => {
+export const retryRunInternal = writeAction({
+  action: "retryRun",
+  args: { runId: v.string() },
+  credits: creditCosts.run,
+  target: ({ runId }) => runId,
+  check: async (ctx, args) => {
     const run = await requireRun(ctx, args);
     if (run.status !== "failed") {
       throw new ConvexError("Only failed runs can be retried.");
     }
-
+    return run;
+  },
+  describe: (run) => run.instruction,
+  write: async (ctx, _args, run) => {
     // The failed attempt was refunded, so this one is charged like a new run.
     const attempt = run.attempt + 1;
     await chargeCredits(ctx, {
@@ -423,28 +412,28 @@ export const retryRunInternal = internalMutation({
       attempt,
       errorMessage: undefined,
     });
-
-    // Self-healing: schedule processing so the retry never sits queued
-    // waiting for a client trigger or the reaper.
     await ctx.scheduler.runAfter(0, internal.runs.processRunInternal, {
       runId: run._id,
     });
-    return null;
+    return run._id;
   },
 });
 
 /** Deleting a run does not give its credits back; only failing does. */
-export const deleteRunInternal = internalMutation({
-  args: { ...scopeArgs, runId: v.id("runs") },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const run = await requireRun(ctx, args);
+export const deleteRunInternal = writeAction({
+  action: "deleteRun",
+  args: { runId: v.string() },
+  target: ({ runId }) => runId,
+  check: requireRun,
+  describe: (run) => run.instruction,
+  write: async (ctx, _args, run) => {
     await ctx.db.delete(run._id);
-    return null;
+    return run._id;
   },
 });
 
-export const getRunInternal = internalQuery({
+/** For the run loop itself, which works for no user. */
+export const loadRun = internalQuery({
   args: { runId: v.id("runs") },
   handler: async (ctx, args) => {
     return await ctx.db.get(args.runId);

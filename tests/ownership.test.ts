@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api } from "../convex/_generated/api";
+import type { Id } from "../convex/_generated/dataModel";
+import { doneId } from "../src/lib/utils";
 import { setup, signIn } from "./convex";
 
 // Keeps scheduled run processing from firing after a test has finished.
@@ -17,9 +19,11 @@ async function aliceWithFailedRun() {
   const t = setup();
   const alice = await signIn(t, "alice");
   const bob = await signIn(t, "bob");
-  const runId = await alice.as.mutation(api.runs.createRun, {
-    instruction: "Alice's private run",
-  });
+  const runId = doneId(
+    await alice.as.mutation(api.runs.createRun, {
+      instruction: "Alice's private run",
+    }),
+  ) as Id<"runs">;
   // Failed, so that only ownership stands between bob and a retry.
   await t.run((ctx) => ctx.db.patch(runId, { status: "failed" }));
   const stored = () => t.run((ctx) => ctx.db.get(runId));
@@ -39,26 +43,30 @@ test("a user cannot retry another user's run", async () => {
   const { bob, runId, stored } = await aliceWithFailedRun();
   const before = await stored();
 
-  await expect(bob.as.mutation(api.runs.retryRun, { runId })).rejects.toThrow(
-    "Run not found",
-  );
+  expect(await bob.as.mutation(api.runs.retryRun, { runId })).toEqual({
+    status: "refused",
+    message: "Run not found",
+  });
   expect(await stored()).toEqual(before);
 });
 
 test("a user cannot delete another user's run", async () => {
   const { bob, runId, stored } = await aliceWithFailedRun();
 
-  await expect(bob.as.mutation(api.runs.deleteRun, { runId })).rejects.toThrow(
-    "Run not found",
-  );
+  expect(await bob.as.mutation(api.runs.deleteRun, { runId })).toEqual({
+    status: "refused",
+    message: "Run not found",
+  });
   expect(await stored()).not.toBeNull();
 });
 
 test("a user cannot process another user's run", async () => {
   const { alice, bob, stored } = await aliceWithFailedRun();
-  const runId = await alice.as.mutation(api.runs.createRun, {
-    instruction: "Still queued",
-  });
+  const runId = doneId(
+    await alice.as.mutation(api.runs.createRun, {
+      instruction: "Still queued",
+    }),
+  ) as Id<"runs">;
   const queued = () => alice.as.query(api.runs.get, { runId });
 
   await expect(bob.as.action(api.runs.processRun, { runId })).rejects.toThrow(

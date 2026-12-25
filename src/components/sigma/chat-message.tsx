@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Loader2, Wrench } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, Clock, Loader2, Wrench } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 
 import { RunStatusBadge } from "@/components/shared/run-status-badge";
@@ -33,6 +33,7 @@ type MessagePartLike = {
   input?: unknown;
   output?: unknown;
   errorText?: string;
+  approval?: { approved?: boolean; reason?: string };
 };
 
 type RunSummary = {
@@ -128,16 +129,25 @@ function ToolCard({
   input,
   output,
   errorText,
+  approval,
 }: {
   toolName: string;
   state?: string;
   input?: unknown;
   output?: unknown;
   errorText?: string;
+  approval?: MessagePartLike["approval"];
 }) {
+  const denied = state === "output-denied" || approval?.approved === false;
+  // How a write tool reports that its action was refused.
+  const refused =
+    typeof output === "object" &&
+    output !== null &&
+    (output as { ok?: boolean }).ok === false;
   const inputSummary = input !== undefined ? JSON.stringify(input) : "";
   const outputPreview = (() => {
     if (output === undefined) return null;
+    if (refused) return (output as { note?: string }).note ?? null;
     const text = typeof output === "string" ? output : JSON.stringify(output);
     return text.length > 200 ? `${text.slice(0, 200)}…` : text;
   })();
@@ -146,10 +156,14 @@ function ToolCard({
     <Card className="border-dashed bg-muted/40">
       <CardContent className="space-y-1.5 py-3">
         <div className="flex items-center gap-2 text-xs font-medium">
-          {state === "output-available" ? (
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-          ) : state === "output-error" ? (
+          {state === "output-error" || refused ? (
             <AlertTriangle className="h-3.5 w-3.5 text-destructive" />
+          ) : state === "output-available" ? (
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+          ) : denied ? (
+            <Ban className="h-3.5 w-3.5 text-muted-foreground" />
+          ) : state === "approval-requested" ? (
+            <Clock className="h-3.5 w-3.5 text-amber-500" />
           ) : (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
           )}
@@ -162,6 +176,12 @@ function ToolCard({
         </div>
         {errorText ? (
           <p className="text-xs text-destructive">{errorText}</p>
+        ) : denied ? (
+          <p className="text-xs text-muted-foreground">
+            Not done. {approval?.reason ?? "The user denied this."}
+          </p>
+        ) : state === "approval-requested" ? (
+          <p className="text-xs text-muted-foreground">Waiting for approval</p>
         ) : outputPreview ? (
           <p className="break-all font-mono text-xs text-muted-foreground">
             {outputPreview}
@@ -196,6 +216,7 @@ function ToolPartView({ part }: { part: MessagePartLike }) {
       input={part.input}
       output={part.output}
       errorText={part.errorText}
+      approval={part.approval}
     />
   );
 }

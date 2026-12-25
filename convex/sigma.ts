@@ -13,35 +13,32 @@ import {
   stepCountIs,
   syncStreams,
   vStreamArgs,
+  type MessageDoc,
 } from "@convex-dev/agent";
-import { paginationOptsValidator } from "convex/server";
-import { ConvexError, type GenericId, v } from "convex/values";
+import type { Tool, ToolSet } from "ai";
+import { type FunctionReference, paginationOptsValidator } from "convex/server";
+import { ConvexError, v } from "convex/values";
 import { z } from "zod";
 
 import { subscriptionPlans } from "../src/config/subscription";
 import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { action, internalAction, internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
-import { isMember, requireViewer, requireWorkspace, scopeArgs, type Scope } from "./access";
+import { action, internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
+import { requireViewer, requireWorkspace } from "./access";
+import { findApproval, toRefusal, type Outcome } from "./actions";
+import { toApproval, type Approval } from "./approvals";
 import { aiProvider, defaultModelId, resolveLanguageModel } from "./aiConfig";
 import type { Credits } from "./credits";
+import { isMember, scopeArgs, type Actor, type Scope } from "./membership";
 import { limiter, sigmaChatLimitName, SIGMA_CHAT_LIMITS } from "./rateLimiter";
 
 /**
  * Sigma — the in-app assistant.
  *
- * CONFIRM GATE INVARIANT (AGENTS.md safety rule 1): every gated write
- * (createRun / retryRun / deleteRun) executed through Sigma is unreachable
- * without an `approvals` record owned by the same user and thread, in
- * "approved" state. This is enforced in two places:
- *   1. Gated tools declare `needsApproval: true`. The AI SDK persists a
- *      tool-approval-request and refuses to execute the tool until
- *      `sigma.approveToolCall` (auth'd, ownership-checked) responds on the
- *      user's behalf.
- *   2. Before any business logic runs, the tool/action re-validates the
- *      approvals record server-side (`assertApprovedToolCall`) and only then
- *      calls the internal runs.ts mutations. Denial leaves zero data
- *      side-effects: the runs mutations are simply never invoked.
+ * Sigma is one more caller of the app's actions. Whether a write waits for a
+ * person is decided inside the action (convex/actions.ts), and approving runs
+ * it from there (convex/approvals.ts). This file only carries the question and
+ * the answer into the conversation: a tool can propose a write, never do one.
  */
 
 const SIGMA_INSTRUCTIONS = `You are Sigma, the in-app assistant for this SaaS. You can see and act on data in the signed-in user's workspace only. Answer briefly and helpfully. Use your tools for anything factual about the user's runs, stats, plan or credits — never guess. Creating or retrying a run uses credits; if there are not enough, pass on the reason and point to the Billing page. For any action that creates, retries, or deletes data, you MUST call the matching tool, which requires user approval.`;
@@ -83,408 +80,138 @@ async function requireThread(
   return scope;
 }
 
-/** The user and workspace a tool call acts for. */
-async function toolScope(ctx: {
+/** Who a tool call acts for: the thread's user, through Sigma. */
+async function toolActor(ctx: {
   userId?: string;
   threadId?: string;
   runQuery: QueryCtx["runQuery"];
-}): Promise<Scope> {
-  if (!ctx.userId || !ctx.threadId) throw new Error("No user context");
-  return await requireThread(ctx, ctx.userId as Id<"users">, ctx.threadId);
+}): Promise<Actor> {
+  const { userId, threadId } = ctx;
+  if (!userId || !threadId) throw new Error("No user context");
+  const scope = await requireThread(ctx, userId as Id<"users">, threadId);
+  return { ...scope, caller: { kind: "sigma", threadId } };
 }
 
 /** ConvexErrors carry their text in `data`; Sigma has to be able to say it. */
 function errorText(error: unknown): string {
-  if (error instanceof ConvexError) {
-    return typeof error.data === "string" ? error.data : error.data.message;
-  }
+  if (error instanceof ConvexError) return toRefusal(error).message;
   return error instanceof Error ? error.message : "unknown error";
 }
 
 // ---------------------------------------------------------------------------
-// Approvals (Confirm Gate records)
+// Approvals: showing them in the chat, and carrying on once they are decided
 // ---------------------------------------------------------------------------
-
-/** Shape of an approvals record (mirrors convex/schema.ts). */
-type ApprovalRecord = {
-  _id: GenericId<"approvals">;
-  _creationTime: number;
-  workspaceId: GenericId<"workspaces">;
-  userId: GenericId<"users">;
-  threadId: string;
-  toolCallId: string;
-  toolName: string;
-  args: string;
-  status: "pending" | "approved" | "denied" | "consumed";
-  createdAt: number;
-  decidedAt?: number;
-};
-
-const approvalRecordValidator = v.object({
-  _id: v.id("approvals"),
-  _creationTime: v.number(),
-  workspaceId: v.id("workspaces"),
-  userId: v.id("users"),
-  threadId: v.string(),
-  toolCallId: v.string(),
-  toolName: v.string(),
-  args: v.string(),
-  status: v.union(
-    v.literal("pending"),
-    v.literal("approved"),
-    v.literal("denied"),
-    v.literal("consumed"),
-  ),
-  createdAt: v.number(),
-  decidedAt: v.optional(v.number()),
-});
-
-export const recordPendingApproval = internalMutation({
-  args: {
-    userId: v.id("users"),
-    threadId: v.string(),
-    toolCallId: v.string(),
-    toolName: v.string(),
-    args: v.string(),
-  },
-  returns: v.id("approvals"),
-  handler: async (ctx, args) => {
-    // Idempotent per tool call so retries never duplicate approval requests.
-    const existing = await ctx.db
-      .query("approvals")
-      .withIndex("by_toolCallId", (q: any) => q.eq("toolCallId", args.toolCallId))
-      .first();
-    if (existing) {
-      return existing._id;
-    }
-    const thread = await ctx.db
-      .query("sigmaThreads")
-      .withIndex("by_threadId", (q) => q.eq("threadId", args.threadId))
-      .unique();
-    if (!thread) {
-      throw new ConvexError("Thread not found");
-    }
-    return await ctx.db.insert("approvals", {
-      workspaceId: thread.workspaceId,
-      userId: args.userId,
-      threadId: args.threadId,
-      toolCallId: args.toolCallId,
-      toolName: args.toolName,
-      args: args.args,
-      status: "pending",
-      createdAt: Date.now(),
-    });
-  },
-});
-
-export const getApprovalByToolCallId = internalQuery({
-  args: { toolCallId: v.string() },
-  returns: v.union(approvalRecordValidator, v.null()),
-  handler: async (ctx, args) => {
-    const record = await ctx.db
-      .query("approvals")
-      .withIndex("by_toolCallId", (q: any) => q.eq("toolCallId", args.toolCallId))
-      .first();
-    return record ?? null;
-  },
-});
 
 export const listPendingApprovals = query({
   args: { threadId: v.string() },
-  returns: v.array(
-    v.object({
-      _id: v.id("approvals"),
-      toolName: v.string(),
-      args: v.string(),
-      createdAt: v.number(),
-    }),
-  ),
-  handler: async (ctx, args) => {
+  handler: async (ctx, { threadId }): Promise<Approval[]> => {
     const { _id: viewer } = await requireViewer(ctx);
-    await requireThread(ctx, viewer, args.threadId);
-    const records = await ctx.db
+    const { workspaceId } = await requireThread(ctx, viewer, threadId);
+    const pending = await ctx.db
       .query("approvals")
-      .withIndex("by_thread", (q: any) => q.eq("threadId", args.threadId))
-      .collect();
-    return records
-      .filter(
-        (record: any) => record.userId === viewer && record.status === "pending",
+      .withIndex("by_workspaceId_and_userId_and_status", (q) =>
+        q
+          .eq("workspaceId", workspaceId)
+          .eq("userId", viewer)
+          .eq("status", "pending"),
       )
-      .map((record: any) => ({
-        _id: record._id,
-        toolName: record.toolName,
-        args: record.args,
-        createdAt: record.createdAt,
-      }));
+      .collect();
+    return pending
+      .filter(
+        ({ caller }) => caller.kind === "sigma" && caller.threadId === threadId,
+      )
+      .map(toApproval);
   },
 });
 
-/**
- * Server-side Confirm Gate check executed before any gated business logic.
- * The tool wrapper refuses to run the mutation unless the approvals record
- * for this exact tool call is approved by the owning user. Consumed records
- * are rejected too — one approval executes exactly one write.
- */
-async function assertApprovedToolCall(
-  ctx: any,
-  userId: GenericId<"users">,
-  threadId: string | undefined,
-  toolCallId: string,
-  toolName: string,
-): Promise<ApprovalRecord> {
-  const record = (await ctx.runQuery(internal.sigma.getApprovalByToolCallId, {
-    toolCallId,
-  })) as ApprovalRecord | null;
-  const owned =
-    record &&
-    record.userId === userId &&
-    (threadId === undefined || record.threadId === threadId) &&
-    record.toolName === toolName;
-  if (!owned || record.status !== "approved") {
-    throw new Error(
-      `Blocked by the Confirm Gate: "${toolName}" was not approved by the user, so no data was changed.`,
-    );
-  }
-  return record;
-}
+const MOCK_CALL = "mock-";
 
-/** Locate the AI SDK approvalId for a gated tool call (real-model path). */
-async function findSdkApprovalId(
-  ctx: any,
-  threadId: string,
-  toolCallId: string,
-): Promise<string | undefined> {
-  let cursor: string | null = null;
-  for (let page = 0; page < 3; page++) {
-    const result = await listMessages(ctx, components.agent, {
-      threadId,
-      paginationOpts: { numItems: 50, cursor },
-    });
-    for (const doc of result.page) {
-      const content = (doc.message as any)?.content;
-      if (!Array.isArray(content)) continue;
-      for (const part of content) {
-        if (
-          part?.type === "tool-approval-request" &&
-          part.toolCallId === toolCallId
-        ) {
-          return part.approvalId as string;
-        }
-      }
-    }
-    if (result.isDone) break;
-    cursor = result.continueCursor;
-  }
-  return undefined;
-}
-
-export const approveToolCall = mutation({
-  args: { threadId: v.string(), approvalId: v.id("approvals") },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const { _id: viewer } = await requireViewer(ctx);
-    await requireThread(ctx, viewer, args.threadId);
-
-    const record = await ctx.db.get(args.approvalId);
-    if (!record || record.userId !== viewer || record.threadId !== args.threadId) {
-      throw new ConvexError("Approval not found");
-    }
-    if (record.status !== "pending") {
-      return null; // Already decided; idempotent.
-    }
-
-    await ctx.db.patch(record._id, {
-      status: "approved",
-      decidedAt: Date.now(),
-    });
-
-    if (aiProvider() !== "mock" && !record.toolCallId.startsWith("mock-")) {
-      const sdkApprovalId = await findSdkApprovalId(
-        ctx,
-        args.threadId,
-        record.toolCallId,
-      );
-      if (sdkApprovalId) {
-        // Persist the AI SDK approval response, then continue the generation:
-        // the SDK executes the approved tool, whose execute() re-checks the
-        // approvals record above before touching data.
-        const { messageId } = await sigma.approveToolCall(ctx, {
-          threadId: args.threadId,
-          approvalId: sdkApprovalId,
-        });
-        await ctx.scheduler.runAfter(0, internal.sigma.continueConversation, {
-          threadId: args.threadId,
-          userId: viewer,
-          promptMessageId: messageId,
-        });
-        return null;
-      }
-    }
-
-    // Mock mode (or no SDK approval part): execute the approved action
-    // directly. executeApprovedTool re-validates the approved record.
-    await ctx.scheduler.runAfter(0, internal.sigma.executeApprovedTool, {
-      approvalId: record._id,
-    });
-    return null;
-  },
-});
-
-export const denyToolCall = mutation({
-  args: { threadId: v.string(), approvalId: v.id("approvals") },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const { _id: viewer } = await requireViewer(ctx);
-    await requireThread(ctx, viewer, args.threadId);
-
-    const record = await ctx.db.get(args.approvalId);
-    if (!record || record.userId !== viewer || record.threadId !== args.threadId) {
-      throw new ConvexError("Approval not found");
-    }
-    if (record.status !== "pending") {
-      return null; // Already decided/consumed; idempotent — an approved
-      // record must never flip straight to denied (audit corruption).
-    }
-
-    // Denial: mark the record; the underlying runs mutations are never called.
-    await ctx.db.patch(record._id, {
-      status: "denied",
-      decidedAt: Date.now(),
-    });
-
-    if (aiProvider() !== "mock" && !record.toolCallId.startsWith("mock-")) {
-      const sdkApprovalId = await findSdkApprovalId(
-        ctx,
-        args.threadId,
-        record.toolCallId,
-      );
-      if (sdkApprovalId) {
-        const { messageId } = await sigma.denyToolCall(ctx, {
-          threadId: args.threadId,
-          approvalId: sdkApprovalId,
-        });
-        await ctx.scheduler.runAfter(0, internal.sigma.continueConversation, {
-          threadId: args.threadId,
-          userId: viewer,
-          promptMessageId: messageId,
-        });
-        return null;
-      }
-    }
-
-    await saveMessages(ctx, components.agent, {
-      threadId: args.threadId,
-      userId: viewer,
-      messages: [
-        {
-          role: "assistant",
-          content:
-            "Understood — I won't do that. The request was denied and nothing was changed.",
-        },
-      ],
-    });
-    return null;
-  },
-});
-
-/** Mock-mode executor: runs an approved gated tool outside the AI SDK loop. */
-export const executeApprovedTool = internalAction({
+/** Called in the transaction that settled one of Sigma's requests. */
+export const approvalDecided = internalMutation({
   args: { approvalId: v.id("approvals") },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const approval: any = await ctx.runQuery(internal.sigma.getApprovalById, {
-      approvalId: args.approvalId,
-    });
-    if (!approval) return null;
-    // CONFIRM GATE: refuse to execute anything that is not an approved,
-    // user-owned approval record.
-    if (approval.status !== "approved") return null;
-
-    const parsed = JSON.parse(approval.args) as Record<string, unknown>;
-    const scope: Scope = {
-      workspaceId: approval.workspaceId,
-      userId: approval.userId,
-    };
-    let resultText: string;
-    let succeeded = false;
-    try {
-      if (approval.toolName === "createRun") {
-        const runId = await ctx.runMutation(internal.runs.createRunInternal, {
-          ...scope,
-          instruction: String(parsed.instruction ?? ""),
-          requestId: approval.toolCallId,
-        });
-        // Process without a client trigger; the queued→running claim makes
-        // this safe to race with any other dispatcher.
-        await ctx.scheduler.runAfter(0, internal.runs.processRunInternal, {
-          runId,
-        });
-        resultText = `Run created (id: ${runId}). It is queued and will process shortly.`;
-        succeeded = true;
-      } else if (approval.toolName === "retryRun") {
-        await ctx.runMutation(internal.runs.retryRunInternal, {
-          ...scope,
-          runId: String(parsed.runId ?? "") as GenericId<"runs">,
-        });
-        resultText = "Run re-queued for retry.";
-        succeeded = true;
-      } else if (approval.toolName === "deleteRun") {
-        await ctx.runMutation(internal.runs.deleteRunInternal, {
-          ...scope,
-          runId: String(parsed.runId ?? "") as GenericId<"runs">,
-        });
-        resultText = "Run deleted.";
-        succeeded = true;
-      } else {
-        resultText = `Done: ${approval.toolName}.`;
-        succeeded = true;
-      }
-    } catch (error) {
-      resultText = `The approved action failed: ${errorText(error)}`;
-    }
-
-    if (succeeded) {
-      // Consume-on-use: the approval is spent; it can never replay.
-      await ctx.runMutation(internal.sigma.markApprovalConsumed, {
-        toolCallId: approval.toolCallId,
+  handler: async (ctx, { approvalId }): Promise<null> => {
+    const approval = await ctx.db.get(approvalId);
+    if (approval?.caller.kind !== "sigma") return null;
+    const { userId, requestId, caller } = approval;
+    if (!requestId?.startsWith(MOCK_CALL)) {
+      return await ctx.runMutation(internal.sigma.answerDecidedCalls, {
+        threadId: caller.threadId,
+        userId,
       });
     }
-
+    // Without a model there is no generation to resume, so just say it.
     await saveMessages(ctx, components.agent, {
-      threadId: approval.threadId,
-      userId: approval.userId,
-      messages: [{ role: "assistant", content: resultText }],
+      threadId: caller.threadId,
+      userId,
+      messages: [{ role: "assistant", content: mockReplyForDecision(approval) }],
     });
     return null;
   },
 });
 
-export const getApprovalById = internalQuery({
-  args: { approvalId: v.id("approvals") },
-  returns: v.union(approvalRecordValidator, v.null()),
-  handler: async (ctx, args) => {
-    const record = await ctx.db.get(args.approvalId);
-    return record ?? null;
-  },
-});
-
 /**
- * Consume-on-use: after a gated tool executes successfully, retire the
- * approval so the same record can never replay a second write. Only
- * "approved" records transition; anything else is left untouched.
+ * Tells the model about every decided tool call it has not heard about, and
+ * resumes it once none of the calls it made together is still waiting. Runs
+ * after a decision, and after a generation is saved, because a person can
+ * decide before the model has finished.
  */
-export const markApprovalConsumed = internalMutation({
-  args: { toolCallId: v.string() },
+export const answerDecidedCalls = internalMutation({
+  args: { threadId: v.string(), userId: v.id("users") },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const record = await ctx.db
-      .query("approvals")
-      .withIndex("by_toolCallId", (q: any) => q.eq("toolCallId", args.toolCallId))
-      .first();
-    if (!record || record.status !== "approved") {
-      return null;
+  handler: async (ctx, { threadId, userId }): Promise<null> => {
+    const scope = await requireThread(ctx, userId, threadId);
+    const actor: Actor = { ...scope, caller: { kind: "sigma", threadId } };
+    // As far back as the agent component looks for the call being answered.
+    const { page } = await listMessages(ctx, components.agent, {
+      threadId,
+      paginationOpts: { numItems: 100, cursor: null },
+    });
+    type Part = { type: string; approvalId: string; toolCallId: string };
+    const partsOf = (message: MessageDoc) => {
+      const content = message.message?.content;
+      return Array.isArray(content) ? (content as Part[]) : [];
+    };
+    const answered = new Set(
+      page
+        .flatMap(partsOf)
+        .flatMap((part) =>
+          part.type === "tool-approval-response" ? [part.approvalId] : [],
+        ),
+    );
+
+    for (const message of page) {
+      let waiting = false;
+      let answerId: string | null = null;
+      for (const part of partsOf(message)) {
+        if (part.type !== "tool-approval-request") continue;
+        if (answered.has(part.approvalId)) continue;
+        const approval = await findApproval(ctx, actor, part.toolCallId);
+        if (!approval || approval.status === "pending") {
+          waiting = true;
+          continue;
+        }
+        const answer = { threadId, approvalId: part.approvalId };
+        const { messageId } =
+          approval.status === "denied" || approval.status === "expired"
+            ? await sigma.denyToolCall(ctx, {
+                ...answer,
+                reason:
+                  approval.status === "denied"
+                    ? "The user denied this."
+                    : "Nobody approved this in time.",
+              })
+            : await sigma.approveToolCall(ctx, answer);
+        answerId = messageId;
+      }
+      if (answerId && !waiting) {
+        await ctx.scheduler.runAfter(0, internal.sigma.continueConversation, {
+          threadId,
+          userId,
+          promptMessageId: answerId,
+        });
+      }
     }
-    await ctx.db.patch(record._id, { status: "consumed" });
     return null;
   },
 });
@@ -507,12 +234,16 @@ export const continueConversation = internalAction({
       { promptMessageId: args.promptMessageId },
       { saveStreamDeltas: true },
     );
+    await ctx.runMutation(internal.sigma.answerDecidedCalls, {
+      threadId: args.threadId,
+      userId: args.userId,
+    });
     return null;
   },
 });
 
 // ---------------------------------------------------------------------------
-// The 7 tools (reads auto-run; writes gated by the Confirm Gate)
+// The 7 tools: each one calls the action of the same name
 // ---------------------------------------------------------------------------
 
 type RunStats = {
@@ -539,7 +270,7 @@ const listRunsTool = createTool({
   }),
   execute: async (ctx, args): Promise<{ runs: ReturnType<typeof summarizeRun>[] }> => {
     const runs = await ctx.runQuery(internal.runs.listRecentInternal, {
-      ...(await toolScope(ctx)),
+      ...(await toolActor(ctx)),
       limit: args.limit ?? 5,
     });
     return { runs: runs.map(summarizeRun) };
@@ -553,14 +284,15 @@ const getRunTool = createTool({
     | { run: null; note: string }
     | { run: ReturnType<typeof summarizeRun> & { output: string | null } }
   > => {
-    const { workspaceId } = await toolScope(ctx);
-    const run = await ctx.runQuery(internal.runs.getRunInternal, {
-      runId: args.runId as GenericId<"runs">,
-    });
-    if (!run || run.workspaceId !== workspaceId) {
-      return { run: null, note: "Run not found in your data." };
+    try {
+      const run = await ctx.runQuery(internal.runs.getRunInternal, {
+        ...(await toolActor(ctx)),
+        runId: args.runId,
+      });
+      return { run: { ...summarizeRun(run), output: run.output ?? null } };
+    } catch (error) {
+      return { run: null, note: errorText(error) };
     }
-    return { run: { ...summarizeRun(run), output: run.output ?? null } };
   },
 });
 
@@ -571,7 +303,7 @@ const getDashboardStatsTool = createTool({
   execute: async (ctx): Promise<RunStats> => {
     return await ctx.runQuery(
       internal.runs.getStatsInternal,
-      await toolScope(ctx),
+      await toolActor(ctx),
     );
   },
 });
@@ -584,7 +316,7 @@ const getSubscriptionStatusTool = createTool({
     RunStats &
       Omit<Credits, "renewsAt"> & { creditsRenewOn: string | null; note: string }
   > => {
-    const scope = await toolScope(ctx);
+    const scope = await toolActor(ctx);
     const stats: RunStats = await ctx.runQuery(
       internal.runs.getStatsInternal,
       scope,
@@ -602,112 +334,69 @@ const getSubscriptionStatusTool = createTool({
   },
 });
 
-/** Shared needsApproval: persist a pending Confirm Gate record, then pause. */
-function gateApproval(toolName: string) {
-  return async (ctx: any, input: unknown, options: { toolCallId: string }) => {
-    if (!ctx.userId || !ctx.threadId) return true;
-    await ctx.runMutation(internal.sigma.recordPendingApproval, {
-      userId: ctx.userId,
-      threadId: ctx.threadId,
-      toolCallId: options.toolCallId,
-      toolName,
-      args: JSON.stringify(input ?? {}),
+type WriteResult = { ok: true; runId: string } | { ok: false; note: string };
+
+type SendArgs = Actor & { requestId?: string };
+
+/**
+ * Both halves of a write tool. Each sends the action the same request, named
+ * by the tool call's id, so whichever comes first is the one that counts:
+ * `needsApproval` asks, and `execute` reports what became of it.
+ */
+function callAction<Input extends Record<string, unknown>>(
+  action: FunctionReference<"mutation", "internal", SendArgs & Input, Outcome>,
+) {
+  const send = async (
+    ctx: Pick<ActionCtx, "runQuery" | "runMutation"> & {
+      userId?: string;
+      threadId?: string;
+    },
+    input: Input,
+    toolCallId: string,
+  ): Promise<Outcome> =>
+    await ctx.runMutation(action as FunctionReference<"mutation", "internal", any, Outcome>, {
+      ...input,
+      ...(await toolActor(ctx)),
+      requestId: toolCallId,
     });
-    return true;
+  type ToolCtx = Parameters<typeof send>[0];
+  type Options = { toolCallId: string };
+  return {
+    needsApproval: async (ctx: ToolCtx, input: Input, { toolCallId }: Options) =>
+      (await send(ctx, input, toolCallId)).status === "needs_approval",
+    execute: async (
+      ctx: ToolCtx,
+      input: Input,
+      { toolCallId }: Options,
+    ): Promise<WriteResult> => {
+      const outcome = await send(ctx, input, toolCallId);
+      return outcome.status === "done"
+        ? { ok: true, runId: outcome.id }
+        : { ok: false, note: outcome.message };
+    },
   };
 }
 
-const createRunTool = createTool({
-  description:
-    "Create a new run for the user. Requires explicit user approval before it executes.",
-  inputSchema: z.object({
-    instruction: z.string().min(1).max(2000),
-  }),
-  needsApproval: gateApproval("createRun"),
-  execute: async (ctx, args, options): Promise<{ runId: string; status: string }> => {
-    if (!ctx.userId) throw new Error("No user context");
-    // CONFIRM GATE: re-validate the approved record server-side before the
-    // business mutation. Never reachable with a pending/denied record.
-    await assertApprovedToolCall(
-      ctx,
-      ctx.userId as GenericId<"users">,
-      ctx.threadId,
-      options.toolCallId,
-      "createRun",
-    );
-    const runId: Id<"runs"> = await ctx
-      .runMutation(internal.runs.createRunInternal, {
-        ...(await toolScope(ctx)),
-        instruction: args.instruction,
-        requestId: options.toolCallId,
-      })
-      .catch((error: unknown) => {
-        throw new Error(errorText(error));
-      });
-    // Schedule processing (no browser around to trigger it) and spend the
-    // approval — the CAS claim in processRunInternal makes races harmless.
-    await ctx.scheduler.runAfter(0, internal.runs.processRunInternal, {
-      runId,
-    });
-    await ctx.runMutation(internal.sigma.markApprovalConsumed, {
-      toolCallId: options.toolCallId,
-    });
-    return { runId: String(runId), status: "queued" };
-  },
+type WriteTool<Input> = Tool<Input, WriteResult>;
+
+const createRunTool: WriteTool<{ instruction: string }> = createTool({
+  description: "Create a new run for the user. The user is asked to approve it.",
+  inputSchema: z.object({ instruction: z.string().min(1).max(2000) }),
+  ...callAction<{ instruction: string }>(internal.runs.createRunInternal),
 });
 
-const retryRunTool = createTool({
+const retryRunTool: WriteTool<{ runId: string }> = createTool({
   description:
-    "Re-queue one of the user's failed runs. Requires explicit user approval.",
+    "Re-queue one of the user's failed runs. The user is asked to approve it.",
   inputSchema: z.object({ runId: z.string() }),
-  needsApproval: gateApproval("retryRun"),
-  execute: async (ctx, args, options) => {
-    if (!ctx.userId) throw new Error("No user context");
-    await assertApprovedToolCall(
-      ctx,
-      ctx.userId as GenericId<"users">,
-      ctx.threadId,
-      options.toolCallId,
-      "retryRun",
-    );
-    await ctx
-      .runMutation(internal.runs.retryRunInternal, {
-        ...(await toolScope(ctx)),
-        runId: args.runId as GenericId<"runs">,
-      })
-      .catch((error: unknown) => {
-        throw new Error(errorText(error));
-      });
-    await ctx.runMutation(internal.sigma.markApprovalConsumed, {
-      toolCallId: options.toolCallId,
-    });
-    return { ok: true, runId: args.runId, status: "queued" };
-  },
+  ...callAction<{ runId: string }>(internal.runs.retryRunInternal),
 });
 
-const deleteRunTool = createTool({
+const deleteRunTool: WriteTool<{ runId: string }> = createTool({
   description:
-    "Permanently delete one of the user's runs. Requires explicit user approval.",
+    "Permanently delete one of the user's runs. The user is asked to approve it.",
   inputSchema: z.object({ runId: z.string() }),
-  needsApproval: gateApproval("deleteRun"),
-  execute: async (ctx, args, options) => {
-    if (!ctx.userId) throw new Error("No user context");
-    await assertApprovedToolCall(
-      ctx,
-      ctx.userId as GenericId<"users">,
-      ctx.threadId,
-      options.toolCallId,
-      "deleteRun",
-    );
-    await ctx.runMutation(internal.runs.deleteRunInternal, {
-      ...(await toolScope(ctx)),
-      runId: args.runId as GenericId<"runs">,
-    });
-    await ctx.runMutation(internal.sigma.markApprovalConsumed, {
-      toolCallId: options.toolCallId,
-    });
-    return { ok: true, runId: args.runId };
-  },
+  ...callAction<{ runId: string }>(internal.runs.deleteRunInternal),
 });
 
 // ---------------------------------------------------------------------------
@@ -715,6 +404,16 @@ const deleteRunTool = createTool({
 // ---------------------------------------------------------------------------
 
 const providerKind = aiProvider();
+
+const tools: ToolSet = {
+  listRuns: listRunsTool,
+  getRun: getRunTool,
+  getDashboardStats: getDashboardStatsTool,
+  getSubscriptionStatus: getSubscriptionStatusTool,
+  createRun: createRunTool,
+  retryRun: retryRunTool,
+  deleteRun: deleteRunTool,
+};
 
 export const sigma = new Agent(components.agent, {
   name: "Sigma",
@@ -728,15 +427,7 @@ export const sigma = new Agent(components.agent, {
       ? mockModel()
       : resolveLanguageModel(providerKind, defaultModelId()),
   instructions: SIGMA_INSTRUCTIONS,
-  tools: {
-    listRuns: listRunsTool,
-    getRun: getRunTool,
-    getDashboardStats: getDashboardStatsTool,
-    getSubscriptionStatus: getSubscriptionStatusTool,
-    createRun: createRunTool,
-    retryRun: retryRunTool,
-    deleteRun: deleteRunTool,
-  },
+  tools,
   stopWhen: stepCountIs(6),
 });
 
@@ -952,45 +643,86 @@ function mockReplyForRuns(runs: any[]): string {
   return `Here are your ${runs.length} most recent runs:\n\n${lines}\n\n_Demo mode: live model responses are disabled._`;
 }
 
-/** Deterministic no-key responder: still exercises the read tools. */
+function mockReplyForDecision(approval: Doc<"approvals">): string {
+  switch (approval.status) {
+    case "done":
+      return approval.action === "deleteRun"
+        ? "Run deleted."
+        : `${approval.action === "createRun" ? "Run created" : "Run re-queued"} (id: ${approval.resultId}). It will process shortly.`;
+    case "refused":
+      return `The approved action failed: ${approval.reason}`;
+    case "expired":
+      return "Nobody approved the request in time, so nothing was changed.";
+    default:
+      return "Understood — I won't do that. The request was denied and nothing was changed.";
+  }
+}
+
+/** Sends an action the request a real model's tool call would. */
+async function mockPropose(
+  proposal: Promise<Outcome>,
+  asked: string,
+): Promise<string> {
+  const outcome = await proposal;
+  return outcome.status === "refused" ? outcome.message : asked;
+}
+
+/** Deterministic no-key responder: still exercises the tools' actions. */
 async function mockRespond(
-  ctx: any,
-  scope: Scope,
+  ctx: ActionCtx,
+  actor: Actor,
   threadId: string,
   prompt: string,
 ): Promise<null> {
   const lowered = prompt.toLowerCase();
   let reply: string;
 
-  if (/\b(create|start|new)\b.*\brun\b|\brun\b.*\b(about|on)\b/.test(lowered)) {
-    const afterAbout = prompt.split(/\babout\b/i)[1]?.trim();
-    const draftedInstruction = (afterAbout || prompt).slice(0, 2000);
-    await ctx.runMutation(internal.sigma.recordPendingApproval, {
-      userId: scope.userId,
-      threadId,
-      toolCallId: `mock-${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
-      toolName: "createRun",
-      args: JSON.stringify({ instruction: draftedInstruction }),
+  const requestId = `${MOCK_CALL}${crypto.randomUUID()}`;
+
+  if (/\b(delete|remove)\b/.test(lowered)) {
+    const [run] = await ctx.runQuery(internal.runs.listRecentInternal, {
+      ...actor,
+      limit: 1,
     });
-    reply = `I've drafted a run for you:\n\n> ${draftedInstruction}\n\nApprove it below and I'll create it. (Demo mode: live model responses are disabled, but the Confirm Gate still applies.)`;
+    reply = run
+      ? await mockPropose(
+          ctx.runMutation(internal.runs.deleteRunInternal, {
+            ...actor,
+            requestId,
+            runId: run._id,
+          }),
+          `I can delete your latest run:\n\n> ${run.instruction}\n\nApprove it below or on the Approvals page. Nothing is deleted until you do.`,
+        )
+      : "You have no runs to delete.";
+  } else if (/\b(create|start|new)\b.*\brun\b|\brun\b.*\b(about|on)\b/.test(lowered)) {
+    const afterAbout = prompt.split(/\babout\b/i)[1]?.trim();
+    const instruction = (afterAbout || prompt).slice(0, 2000);
+    reply = await mockPropose(
+      ctx.runMutation(internal.runs.createRunInternal, {
+        ...actor,
+        requestId,
+        instruction,
+      }),
+      `I've drafted a run for you:\n\n> ${instruction}\n\nApprove it below and I'll create it. (Demo mode: live model responses are disabled, but writes still need your approval.)`,
+    );
   } else if (/\b(stat|usage|how many|token|plan|credits?)\b/.test(lowered)) {
     reply = mockReplyForStats(
-      await ctx.runQuery(internal.runs.getStatsInternal, scope),
-      await ctx.runQuery(internal.credits.getCreditsInternal, scope),
+      await ctx.runQuery(internal.runs.getStatsInternal, actor),
+      await ctx.runQuery(internal.credits.getCreditsInternal, actor),
     );
   } else if (/\b(list|show|recent|runs?)\b/.test(lowered)) {
     const runs = await ctx.runQuery(internal.runs.listRecentInternal, {
-      ...scope,
+      ...actor,
       limit: 5,
     });
     reply = mockReplyForRuns(runs);
   } else {
-    reply = `I'm Sigma, your dashboard assistant. Right now ChadNext is running in **demo mode** — add an AI key (\`VERCEL_AI_GATEWAY_API_KEY\`, \`OPENAI_API_KEY\`, or \`ANTHROPIC_API_KEY\`) to enable live responses.\n\nI can still answer from your data: try "how many runs today?", "show my recent runs", or "my usage". I can also draft a run for you — say "create a run about …" and approve it when prompted.`;
+    reply = `I'm Sigma, your dashboard assistant. Right now ChadNext is running in **demo mode** — add an AI key (\`VERCEL_AI_GATEWAY_API_KEY\`, \`OPENAI_API_KEY\`, or \`ANTHROPIC_API_KEY\`) to enable live responses.\n\nI can still answer from your data: try "how many runs today?", "show my recent runs", or "my usage". I can also draft a run for you — say "create a run about …" or "delete my latest run", and approve it when prompted.`;
   }
 
   await saveMessages(ctx, components.agent, {
     threadId,
-    userId: scope.userId,
+    userId: actor.userId,
     messages: [
       { role: "user", content: prompt },
       { role: "assistant", content: reply },
@@ -1008,6 +740,10 @@ export const sendMessage = action({
       {},
     );
     const scope = await requireThread(ctx, viewer, args.threadId);
+    const actor: Actor = {
+      ...scope,
+      caller: { kind: "sigma", threadId: args.threadId },
+    };
 
     const prompt = args.prompt.trim();
     if (!prompt) throw new ConvexError("Message cannot be empty.");
@@ -1018,7 +754,7 @@ export const sendMessage = action({
     // Plan-based rate limit, branched by plan at send time. Friendly, surfaced in the UI.
     const { plan }: Credits = await ctx.runQuery(
       internal.credits.getCreditsInternal,
-      scope,
+      actor,
     );
     const status = await limiter.limit(ctx, sigmaChatLimitName(plan), {
       key: viewer,
@@ -1042,7 +778,7 @@ export const sendMessage = action({
     }
 
     if (aiProvider() === "mock") {
-      return await mockRespond(ctx, scope, args.threadId, prompt);
+      return await mockRespond(ctx, actor, args.threadId, prompt);
     }
 
     const { thread } = await sigma.continueThread(ctx, {
@@ -1056,6 +792,10 @@ export const sendMessage = action({
       },
       { saveStreamDeltas: true },
     );
+    await ctx.runMutation(internal.sigma.answerDecidedCalls, {
+      threadId: args.threadId,
+      userId: viewer,
+    });
     return null;
   },
 });

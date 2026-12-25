@@ -57,3 +57,17 @@ export function formatDay(time: number): string {
     timeZone: "UTC",
   });
 }
+
+type Outcome =
+  | { status: "done"; id: string }
+  | { status: "needs_approval"; message: string }
+  | { status: "refused"; message: string; code?: string };
+
+/** The id of the record an action wrote; throws when it did not write. */
+export function doneId(outcome: Outcome): string {
+  if (outcome.status === "done") return outcome.id;
+  throw new ConvexError({
+    message: outcome.message,
+    code: outcome.status === "refused" ? (outcome.code ?? "refused") : "needs_approval",
+  });
+}

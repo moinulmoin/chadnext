@@ -11,8 +11,7 @@ import { Bot, Loader2, Plus, Send, Square, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "../../../../convex/_generated/api";
-import type { Id } from "../../../../convex/_generated/dataModel";
-import { SigmaApprovalCard } from "@/components/sigma/approval-card";
+import { ApprovalCard } from "@/components/shared/approval-card";
 import { SigmaChatMessage } from "@/components/sigma/chat-message";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -73,8 +72,6 @@ function SigmaChat() {
 
   const createThread = useMutation(api.sigma.createThread);
   const sendMessage = useAction(api.sigma.sendMessage);
-  const approveToolCall = useMutation(api.sigma.approveToolCall);
-  const denyToolCall = useMutation(api.sigma.denyToolCall);
   const stopStream = useMutation(api.sigma.stopStream);
 
   const messages = messagesQuery.results ?? [];
@@ -108,16 +105,6 @@ function SigmaChat() {
     } finally {
       setIsSending(false);
     }
-  };
-
-  const handleApprove = async (approvalId: Id<"approvals">) => {
-    if (!activeThreadId) return;
-    await approveToolCall({ threadId: activeThreadId, approvalId });
-  };
-
-  const handleDeny = async (approvalId: Id<"approvals">) => {
-    if (!activeThreadId) return;
-    await denyToolCall({ threadId: activeThreadId, approvalId });
   };
 
   const handleStop = async () => {
@@ -251,14 +238,7 @@ function SigmaChat() {
                 />
               ))}
               {(approvalsQuery.data ?? []).map((approval) => (
-                <SigmaApprovalCard
-                  key={approval._id}
-                  approvalId={approval._id}
-                  toolName={approval.toolName}
-                  args={approval.args}
-                  onApprove={handleApprove}
-                  onDeny={handleDeny}
-                />
+                <ApprovalCard key={approval._id} approval={approval} />
               ))}
             </div>
           </ScrollArea>

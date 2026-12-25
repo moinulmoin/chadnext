@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { chargeCredits, refundCredits } from "../convex/credits";
+import { doneId } from "../src/lib/utils";
 import { creditCosts, freePlan } from "../src/config/subscription";
 import { balance, setup, signIn, spendAll } from "./convex";
 
@@ -21,13 +22,16 @@ const COST = creditCosts.run;
 async function world() {
   const t = setup();
   const alice = await signIn(t, "alice");
-  const create = (requestId?: string) =>
-    alice.as.mutation(api.runs.createRun, {
-      instruction: "Do the thing",
-      requestId,
-    });
-  const retry = (runId: Id<"runs">) =>
-    alice.as.mutation(api.runs.retryRun, { runId });
+  // Refusals are returned, not thrown; `doneId` throws them.
+  const create = async (requestId?: string) =>
+    doneId(
+      await alice.as.mutation(api.runs.createRun, {
+        instruction: "Do the thing",
+        requestId,
+      }),
+    ) as Id<"runs">;
+  const retry = async (runId: Id<"runs">) =>
+    doneId(await alice.as.mutation(api.runs.retryRun, { runId }));
   const start = (runId: Id<"runs">) =>
     t.mutation(internal.runs.setRunRunning, { runId });
   const fail = (runId: Id<"runs">, attempt = 1) =>
