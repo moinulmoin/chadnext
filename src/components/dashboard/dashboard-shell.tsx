@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Bot,
   CreditCard,
+  FileText, // file-chat
   History,
   Plug, // agent-access
   Settings2,
@@ -41,6 +42,7 @@ import { agentAccess } from "@/config/agents"; // agent-access
 
 const navigationItems = [
   { href: "/dashboard/runs", label: "Runs", icon: Zap },
+  { href: "/dashboard/files", label: "Files", icon: FileText }, // file-chat
   { href: "/dashboard/approvals", label: "Approvals", icon: ShieldCheck },
   { href: "/dashboard/activity", label: "Activity", icon: History },
   ...(agentAccess.enabled // agent-access

@@ -8,6 +8,7 @@ export type AgentAccess = "read" | "write";
 const listLabels = (needsApproval: boolean) =>
   new Intl.ListFormat("en").format(
     Object.values(writeActions)
+      .filter((action) => !("overMcp" in action)) // file-chat
       .filter((action) => action.needsApproval.agent === needsApproval)
       .map((action) => action.label.toLowerCase()),
   );
@@ -27,7 +28,10 @@ function writeDescription() {
 const OPTIONS = {
   read: {
     label: "Read only",
-    description: "It can see your runs and their results, your usage and your credits.",
+    description: [
+      "It can see your runs and their results, your usage and your credits.",
+      "It can also search and read your uploaded files.", // file-chat
+    ].join(" "),
   },
   write: { label: "Read and write", description: writeDescription() },
 };

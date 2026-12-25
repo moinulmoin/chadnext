@@ -129,7 +129,7 @@ Then: **v2.1** (proactive cron nudges, feedback aggregation) → **Phase 2** (MC
 
 ## 8. Guardrails (what V2 will NOT have)
 
-RAG/uploads/embeddings · MCP connectors (in-bound) · admin panel · team invites and roles · notification center · analytics dashboards · >7 agent tools · more auth providers · overage billing and credit top-ups · middleware.ts · tailwind.config.js · monorepo split · Pro anything.
+embeddings, image or audio files, reading scans · MCP connectors (in-bound) · admin panel · team invites and roles · notification center · analytics dashboards · >11 agent tools · more auth providers · overage billing and credit top-ups · middleware.ts · tailwind.config.js · monorepo split · Pro anything.
 
 ## 9. Success criteria
 
@@ -151,4 +151,5 @@ Hardening that landed after the adversarial review pass, so this doc matches the
 
 - **Stuck-run reaper cron** — `convex/crons.ts` (every 5 min) fails runs stuck in `running` >10 min ("Timed out") and re-dispatches `queued` runs older than 2 min, so a crashed processor can't strand a run forever.
 - **Workspaces and credits** (2026-12, replaces the daily run limit and "fixed-tier billing only" above) — every record belongs to a workspace; plans grant credits per period, recorded in `creditLedger`, and runs stop when they run out.
+- **Chat with your own files** (2026-12, replaces "NOT RAG", the ban on uploads and the cap of 7 tools above) — people upload PDF, text and Markdown files, and Sigma answers from them through Convex full-text search. Sigma gets `listFiles`, `searchFiles`, `readFile` and, behind approval, `deleteFile`.
 - **Approval consumed state** — approvals are single-use: `assertApprovedToolCall` transitions the record to a consumed state on execution, so a captured approval id can't replay the write.

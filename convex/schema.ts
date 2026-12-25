@@ -208,6 +208,43 @@ export default defineSchema({
     access: agentAccessValidator,
   }).index("by_userId", ["userId"]),
 
+  // file-chat: start
+  // Files people uploaded. The file itself is in Convex storage; its text is in
+  // `filePassages`, written once when the file has been read.
+  files: defineTable({
+    workspaceId: v.id("workspaces"),
+    // Who uploaded it.
+    userId: v.id("users"),
+    name: v.string(),
+    kind: v.union(v.literal("pdf"), v.literal("text"), v.literal("markdown")),
+    size: v.number(),
+    storageId: v.id("_storage"),
+    status: v.union(
+      v.literal("reading"),
+      v.literal("ready"),
+      v.literal("failed"),
+    ),
+    // Why it could not be read.
+    errorMessage: v.optional(v.string()),
+    // PDFs only: pages in all, and pages without any text, such as scans.
+    pages: v.optional(v.number()),
+    pagesWithoutText: v.optional(v.number()),
+  }).index("by_workspaceId", ["workspaceId"]),
+
+  filePassages: defineTable({
+    workspaceId: v.id("workspaces"),
+    fileId: v.id("files"),
+    position: v.number(),
+    text: v.string(),
+    page: v.optional(v.number()),
+  })
+    .index("by_fileId_and_position", ["fileId", "position"])
+    .searchIndex("search_text", {
+      searchField: "text",
+      filterFields: ["workspaceId"],
+    }),
+  // file-chat: end
+
   // Sigma's threads live in the agent component, which only knows their user.
   sigmaThreads: defineTable({
     threadId: v.string(),

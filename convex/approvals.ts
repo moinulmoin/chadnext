@@ -30,6 +30,8 @@ const functions: Record<
   createRun: internal.runs.createRunInternal,
   retryRun: internal.runs.retryRunInternal,
   deleteRun: internal.runs.deleteRunInternal,
+  addFile: internal.files.addFileInternal, // file-chat
+  deleteFile: internal.files.deleteFileInternal, // file-chat
 };
 
 const approvalValidator = v.object({

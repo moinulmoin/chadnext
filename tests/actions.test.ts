@@ -12,6 +12,7 @@ import {
 } from "../src/config/actions";
 import { creditCosts, freePlan } from "../src/config/subscription";
 import { balance, connectAgent, setup, signIn, spendAll } from "./convex";
+import { storeFile } from "./files"; // file-chat
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -33,6 +34,13 @@ const callers: Record<CallerKind, Actor["caller"]> = {
 const kinds = Object.keys(callers) as CallerKind[];
 const names = Object.keys(writeActions) as WriteActionName[];
 const everyCall = names.flatMap((name) => kinds.map((kind) => ({ name, kind })));
+/** Actions that make a new record have none to name in their arguments. */
+const creates: WriteActionName[] = [
+  "createRun",
+  "addFile", // file-chat
+];
+const costsCredits = ({ name }: { name: WriteActionName }) =>
+  name === "createRun" || name === "retryRun";
 const everyAsk = everyCall.filter(
   ({ name, kind }) => writeActions[name].needsApproval[kind],
 );
@@ -41,6 +49,8 @@ const functions = {
   createRun: internal.runs.createRunInternal,
   retryRun: internal.runs.retryRunInternal,
   deleteRun: internal.runs.deleteRunInternal,
+  addFile: internal.files.addFileInternal, // file-chat
+  deleteFile: internal.files.deleteFileInternal, // file-chat
 };
 
 async function world() {
@@ -73,10 +83,25 @@ async function world() {
     userId: alice.userId,
     caller: callers[kind],
   });
-  const argsOf = (name: WriteActionName): Record<string, unknown> =>
-    name === "createRun"
-      ? { instruction: "SECRET new instruction" }
-      : { runId };
+  // file-chat: start
+  const addFile = () => storeFile(t, alice, "SECRET.txt", "SECRET text");
+  const { fileId } = await addFile();
+  const storageId = await t.run((ctx) => ctx.storage.store(new Blob(["SECRET"])));
+  // file-chat: end
+  const args: Record<WriteActionName, Record<string, unknown>> = {
+    createRun: { instruction: "SECRET new instruction" },
+    retryRun: { runId },
+    deleteRun: { runId },
+    addFile: { name: "SECRET new.txt", storageId }, // file-chat
+    deleteFile: { fileId }, // file-chat
+  };
+  const argsOf = (name: WriteActionName) => args[name];
+  const otherArgsOf = async (name: WriteActionName) => {
+    if (name === "createRun") return { instruction: "Something else" };
+    if (name === "addFile") return { name: "else.txt" }; // file-chat
+    if (name === "deleteFile") return { fileId: (await addFile()).fileId }; // file-chat
+    return { runId: await addRun() };
+  };
   const call = (
     name: WriteActionName,
     who: CallerKind | Actor,
@@ -96,6 +121,8 @@ async function world() {
     bob,
     runId,
     addRun,
+    argsOf,
+    otherArgsOf,
     actor,
     call,
     /** Everything an action can change. */
@@ -103,6 +130,8 @@ async function world() {
       t.run(async (ctx) => ({
         runs: await ctx.db.query("runs").collect(),
         credits: await ctx.db.query("creditLedger").collect(),
+        files: await ctx.db.query("files").collect(), // file-chat
+        passages: await ctx.db.query("filePassages").collect(), // file-chat
       })),
     log: () => t.run((ctx) => ctx.db.query("activity").collect()),
     approval: (id: Id<"approvals">) => t.run((ctx) => ctx.db.get(id)),
@@ -161,7 +190,7 @@ test.each(everyAsk)(
       ...w.actor(kind),
       action: name,
       status: "pending",
-      args: name === "createRun" ? { instruction: "SECRET new instruction" } : { runId: w.runId },
+      args: w.argsOf(name),
     });
 
     expect((await w.decide(approvalId, true)).status).toBe("done");
@@ -203,10 +232,7 @@ describe.each(everyAsk)("an approval of $name by $kind", ({ name, kind }) => {
 
   test("does not cover changed arguments", async () => {
     const w = await approved();
-    const changed =
-      name === "createRun"
-        ? { instruction: "Something else" }
-        : { runId: await w.addRun() };
+    const changed = await w.otherArgsOf(name);
     const before = await w.data();
     expect(
       await w.call(name, kind, { ...changed, approvalId: w.approvalId }),
@@ -492,7 +518,8 @@ test.each(everyCall)("$name by $kind needs membership", async ({ name, kind }) =
     w.call(name, { ...w.actor(kind), userId: w.bob.userId }),
   ).rejects.toThrow("Workspace not found");
   // Naming their own workspace does not reach a record in another one.
-  if (name !== "createRun") {
+  if (!creates.includes(name)) {
+    const [[idArg, id]] = Object.entries(w.argsOf(name));
     const own = {
       caller:
         kind === "agent"
@@ -501,14 +528,14 @@ test.each(everyCall)("$name by $kind needs membership", async ({ name, kind }) =
       workspaceId: w.bob.workspaceId,
       userId: w.bob.userId,
     };
-    for (const runId of [w.runId, "not-an-id"]) {
-      expect(await w.call(name, own, { runId })).toEqual({
+    for (const target of [id, "not-an-id"]) {
+      expect(await w.call(name, own, { [idArg]: target })).toEqual({
         status: "refused",
-        message: "Run not found",
+        message: idArg === "runId" ? "Run not found" : "File not found",
       });
     }
     expect(await w.log()).toMatchObject([
-      { ...own, result: "refused", target: w.runId },
+      { ...own, result: "refused", target: id },
       { ...own, result: "refused", target: "not-an-id" },
     ]);
   }
@@ -601,6 +628,15 @@ test.each(kinds)("reads by %s need membership", async (kind) => {
     w.t.query(internal.runs.listRecentInternal, { ...actor, limit: 5 }),
     w.t.query(internal.runs.getStatsInternal, actor),
     w.t.query(internal.credits.getCreditsInternal, actor),
+    // file-chat: start
+    w.t.query(internal.files.listFilesInternal, { ...actor, limit: 5 }),
+    w.t.query(internal.files.searchFilesInternal, { ...actor, query: "secret" }),
+    w.t.query(internal.files.readFileInternal, {
+      ...actor,
+      fileId: String(w.argsOf("deleteFile").fileId),
+      from: 0,
+    }),
+    // file-chat: end
   ];
   for (const read of reads(outsider)) {
     await expect(read).rejects.toThrow("Workspace not found");
@@ -610,7 +646,7 @@ test.each(kinds)("reads by %s need membership", async (kind) => {
 });
 
 test.each(
-  everyCall.filter(({ name }) => name !== "deleteRun"),
+  everyCall.filter(costsCredits),
 )("$name by $kind needs credits", async ({ name, kind }) => {
   const w = await world();
   await spendAll(w.t, w.alice.workspaceId);
@@ -626,7 +662,7 @@ test.each(
   ]);
 });
 
-test.each(everyAsk.filter(({ name }) => name !== "deleteRun"))(
+test.each(everyAsk.filter(costsCredits))(
   "$name by $kind charges when approved, not when asked",
   async ({ name, kind }) => {
     const w = await world();
@@ -728,6 +764,12 @@ const otherMutations = [
   "runs.createRun",
   "runs.retryRun",
   "runs.deleteRun",
+  // file-chat: start
+  // The website's way in, and storing the text of a file that was accepted.
+  "files.deleteFile",
+  "files.saveText",
+  "files.failReading",
+  // file-chat: end
   // Deciding on requests, and what the chat does afterwards.
   "approvals.decide",
   "approvals.expire",

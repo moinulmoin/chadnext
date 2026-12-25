@@ -4,6 +4,7 @@
 import { defaultCache } from "@serwist/next/worker";
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
 import { Serwist } from "serwist";
+import { NetworkOnly } from "serwist"; // file-chat
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
@@ -18,7 +19,17 @@ const serwist = new Serwist({
   skipWaiting: true,
   clientsClaim: true,
   navigationPreload: true,
-  runtimeCaching: defaultCache,
+  runtimeCaching: [
+    // file-chat: start
+    // Private files, which can also be deleted, are not kept on the device.
+    {
+      matcher: ({ sameOrigin, url }) =>
+        sameOrigin && url.pathname.startsWith("/dashboard/files/"),
+      handler: new NetworkOnly(),
+    },
+    // file-chat: end
+    ...defaultCache,
+  ],
   fallbacks: {
     entries: [
       {

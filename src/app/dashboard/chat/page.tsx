@@ -7,10 +7,13 @@ import { convexQuery } from "@convex-dev/react-query";
 import { useQuery } from "@tanstack/react-query";
 import { useUIMessages } from "@convex-dev/agent/react";
 import { useAction, useMutation } from "convex/react";
+import { Paperclip } from "lucide-react"; // file-chat
 import { Bot, Loader2, Plus, Send, Square, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "../../../../convex/_generated/api";
+import { UploadButton } from "@/components/files/upload-button"; // file-chat
+import { UploadList } from "@/components/files/upload-list"; // file-chat
 import { ApprovalCard } from "@/components/shared/approval-card";
 import { SigmaChatMessage } from "@/components/sigma/chat-message";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useFileUpload } from "@/hooks/use-file-upload"; // file-chat
 import { cn, errorMessage } from "@/lib/utils";
 
 const THREADS_PAGE_SIZE = 30;
@@ -33,6 +37,14 @@ function SigmaChat() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const prefillQuery = searchParams.get("q");
+
+  // file-chat: start
+  const { canUpload, uploads, upload, dismiss } = useFileUpload();
+  const filesQuery = useQuery(convexQuery(api.files.list, {}));
+  const readyFiles = (filesQuery.data?.files ?? []).filter(
+    ({ status }) => status === "ready",
+  );
+  // file-chat: end
 
   // Setup state: mock banner, model name.
   const statusQuery = useQuery(convexQuery(api.sigma.getChatStatus, {}));
@@ -216,6 +228,34 @@ function SigmaChat() {
                       and I can act on them, with your approval. Everything is
                       scoped to your own data.
                     </p>
+                    {/* file-chat: start */}
+                    <div className="flex w-full flex-wrap items-center gap-3 rounded-md border bg-muted/40 px-3 py-3 text-sm">
+                      <p className="min-w-0 flex-1 basis-60">
+                        <span className="font-medium">Ask about your files.</span>{" "}
+                        <span className="break-words text-muted-foreground">
+                          {readyFiles.length === 0
+                            ? "Upload a PDF, text or Markdown file, and I answer from it and name the file."
+                            : `I can answer from ${readyFiles
+                                .slice(0, 3)
+                                .map(({ name }) => name)
+                                .join(", ")}${
+                                readyFiles.length > 3
+                                  ? ` and ${readyFiles.length - 3} more`
+                                  : ""
+                              }.`}
+                        </span>
+                      </p>
+                      <UploadButton
+                        size="sm"
+                        variant="outline"
+                        onFiles={upload}
+                        disabled={!canUpload}
+                      >
+                        <Paperclip className="mr-1 h-3.5 w-3.5" />
+                        Upload a file
+                      </UploadButton>
+                    </div>
+                    {/* file-chat: end */}
                     <div className="flex flex-wrap gap-2 pt-1">
                       {SUGGESTIONS.map((suggestion) => (
                         <Button
@@ -246,6 +286,8 @@ function SigmaChat() {
           </ScrollArea>
         </div>
 
+        <UploadList uploads={uploads} onDismiss={dismiss} /> {/* file-chat */}
+
         {/* Composer */}
         <form
           className="flex items-center gap-2"
@@ -254,11 +296,22 @@ function SigmaChat() {
             handleSend();
           }}
         >
+          {/* file-chat: start */}
+          <UploadButton
+            size="icon"
+            variant="outline"
+            onFiles={upload}
+            disabled={!canUpload}
+          >
+            <Paperclip className="h-4 w-4" />
+            <span className="sr-only">Upload a file to ask about</span>
+          </UploadButton>
+          {/* file-chat: end */}
           <Input
             ref={inputRef}
             value={input}
             onChange={(event) => setInput(event.target.value)}
-            placeholder={isStreaming ? "Sigma is responding…" : "Ask Sigma about your runs, stats, or plan…"}
+            placeholder={isStreaming ? "Sigma is responding…" : "Ask about your files, runs, stats, or plan…"}
             disabled={isSending}
             maxLength={4000}
           />

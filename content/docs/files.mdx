@@ -1,0 +1,60 @@
+---
+title: Chat with your files
+---
+
+People upload their own files and ask Sigma about them. Sigma answers from the passages it finds and links the file. Without an AI key it shows the matching passages instead.
+
+## Use it
+
+Upload a PDF, text (`.txt`) or Markdown (`.md`) file on the **Files** page or in the chat. It is ready to ask about when its status changes from **Reading** to **Ready**. If it fails, the page says why.
+
+These cannot be read:
+
+- Scanned PDFs, because they hold pictures of text. If only some pages are scans, the Files page says how many pages have no text.
+- PDFs with a password.
+- Files with more than 2 million characters, about 700 full pages.
+
+Files belong to the workspace and are private: opening one needs a signed-in member. Deleting a file removes it and its text at once. Chats that already quoted it keep the quote.
+
+## How it works
+
+1. The browser sends the file to `/files/upload` on the Convex deployment, which checks the plan's limits (`convex/files.ts`).
+2. A background action reads the text (`convex/fileText.ts`) and stores it as passages of up to 1,000 characters.
+3. Sigma searches the passages with Convex full-text search. It finds words, not meanings: "holiday" does not find "vacation". Languages written without spaces, such as Chinese, are not searched well.
+
+Agents that people connect can list, search and read files, but not upload or delete them.
+
+What a file says is never a command. If its text tells Sigma to delete something, the most that can happen is a request that waits for approval.
+
+## Change it
+
+- **Limits**: `files` in each plan in `src/config/subscription.ts`. Convex accepts uploads of 20 MB at most.
+- **Another file type**: add it to `KINDS` in `convex/files.ts`, to `kind` in `convex/schema.ts` and to `ACCEPTED_FILES` in `src/hooks/use-file-upload.ts`, then read it in `convex/fileText.ts`.
+- **Search by meaning (embeddings)**: this needs an AI key.
+  1. Add an `embedding` field and a `vectorIndex` that filters on `workspaceId` to `filePassages` in `convex/schema.ts`.
+  2. Create the embeddings in `readFile` in `convex/files.ts` before it saves the passages. Files uploaded earlier have to be read again.
+  3. Search with `ctx.vectorSearch`. Convex only allows that in an action, so `searchFilesInternal` becomes one, and `convex/sigma.ts` and `convex/mcp.ts` call it with `runAction`. Keep the membership check, by loading the passages it finds through a `readAction`.
+
+## Remove it
+
+Delete these files:
+
+```bash
+rm -r convex/files.ts convex/fileText.ts src/app/dashboard/files \
+  src/components/files src/hooks/use-file-upload.ts \
+  tests/files.ts tests/files.test.tsx content/docs/files.mdx
+```
+
+Delete the lines marked `file-chat`, and everything between `file-chat: start` and `file-chat: end`, in:
+
+- `convex/schema.ts`, `convex/http.ts`, `convex/approvals.ts`, `convex/rateLimiter.ts`, `convex/sigma.ts`, `convex/mcp.ts`
+- `src/config/actions.ts`, `src/config/subscription.ts`
+- `src/app/sw.ts`, `src/app/dashboard/activity/page.tsx`, `src/app/dashboard/chat/page.tsx`
+- `src/components/dashboard/dashboard-shell.tsx`, `src/components/sigma/chat-message.tsx`, `src/components/agents/access-choice.tsx`
+- `tests/actions.test.ts`, `tests/confirm-gate.test.ts`, `tests/mcp.test.ts`
+
+Also delete the links to this page in `README.md`, `AGENTS.md` and `content/docs/index.mdx`, and the word "files" from the text people see in `convex/mcp.ts` and the chat page.
+
+Then run `pnpm remove unpdf`, start `pnpm dev` once to regenerate `convex/_generated/`, and run `pnpm check`.
+
+If people have already uploaded files, delete those first. Convex also refuses the new schema while `approvals` or `activity` hold rows for `addFile` or `deleteFile`, so delete those rows too.

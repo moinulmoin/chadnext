@@ -13,7 +13,7 @@ Every AI app has to build the same two loops. ChadNext ships both, wired end-to-
 | Loop | What you get |
 |---|---|
 | **The AI Job Loop** (product side) | The `Runs` demo entity: submit an instruction → `queued → running → succeeded` with live status, a markdown **artifact** you keep, token/cost metering, retry, and credits that stop at the limit and point to the upgrade. The run loop works with **zero AI keys** (deterministic mock mode). |
-| **The Approved-Action Loop** (agent side) | **Sigma**, the in-app assistant: 7 tools over your real data. Reads answer with live UI rendered in chat. Writes hit the **Confirm Gate** — server-enforced approval records; a denied action has zero data side-effects. Memory with a "What Sigma knows" transparency panel. |
+| **The Approved-Action Loop** (agent side) | **Sigma**, the in-app assistant, with tools over your real data and your own files. Reads answer with live UI rendered in chat. Writes hit the **Confirm Gate** — server-enforced approval records; a denied action has zero data side-effects. Memory with a "What Sigma knows" transparency panel. |
 
 **The repo is set up for coding agents:** one command starts it, `pnpm check` proves a change, and `AGENTS.md` is the canonical guide your Cursor / Claude Code / Codex agent reads to extend the template safely — swap the demo noun for your entity (`Invoice`, `Client`, anything), add a Sigma tool, gate a feature behind Pro. The recipes are written and grounded in this codebase.
 
@@ -25,6 +25,7 @@ Every AI app has to build the same two loops. ChadNext ships both, wired end-to-
 - **Auth** — better-auth: GitHub OAuth + Email OTP
 - **Workspaces** — every record belongs to one; access is checked through membership
 - **Agent access** — people connect Claude, ChatGPT or Cursor over MCP, or create API keys; read-only by default, writes wait for approval, and it is [easy to remove](content/docs/agents.mdx)
+- **Chat with your files** — upload PDF, text or Markdown and ask Sigma; answers link the file, search works with no AI key, and it is [easy to remove](content/docs/files.mdx)
 - **Billing** — Polar.sh plans (Free / Pro $29) with monthly credits and a hard limit, checkout + portal + signed webhooks; Polar is merchant of record (VAT handled)
 - **Email** — Resend: OTP, welcome, subscription confirmation (from Convex)
 - **Analytics** — PostHog: product analytics + error tracking + AI observability, gracefully optional
