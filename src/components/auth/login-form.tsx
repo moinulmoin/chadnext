@@ -33,7 +33,14 @@ export type SignInOptions = {
   github: boolean
 }
 
-export function LoginForm({ options }: { options: SignInOptions | null }) {
+export function LoginForm({
+  options,
+  next,
+}: {
+  options: SignInOptions | null
+  /** Where to go once signed in: a path in this app. */
+  next: string
+}) {
   const [isGithubPending, setIsGithubPending] = useState(false)
   const [isOtpPending, setIsOtpPending] = useState(false)
   const [isVerifyPending, setIsVerifyPending] = useState(false)
@@ -57,7 +64,7 @@ export function LoginForm({ options }: { options: SignInOptions | null }) {
     try {
       await authClient.signIn.social({
         provider: "github",
-        callbackURL: "/dashboard",
+        callbackURL: next,
       })
     } catch {
       toast.error("Could not start GitHub login")
@@ -111,7 +118,7 @@ export function LoginForm({ options }: { options: SignInOptions | null }) {
       }
 
       toast.success("Signed in")
-      router.push("/dashboard")
+      router.push(next)
       router.refresh()
     } catch {
       toast.error("Failed to verify OTP")

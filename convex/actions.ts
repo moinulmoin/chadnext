@@ -23,7 +23,7 @@ import {
 import { requireCredits } from "./credits";
 import {
   actorArgs,
-  requireMember,
+  requireCaller,
   type Actor,
   type Scope,
 } from "./membership";
@@ -109,12 +109,19 @@ export function writeAction<Args extends PropertyValidators, State>(spec: {
       };
 
       // Not logged: the log belongs to a workspace they are not in.
-      await requireMember(ctx, actor);
+      await requireCaller(ctx, actor);
 
       const refuse = async (refusal: Refusal): Promise<Outcome> => {
         await logRefusal(ctx, { ...entry, reason: refusal.message });
         return { status: "refused", ...refusal };
       };
+
+      if (caller.kind === "agent") {
+        const connection = await ctx.db.get(caller.connectionId);
+        if (connection?.access !== "write") {
+          return await refuse({ message: "This connection can only read." });
+        }
+      }
 
       let approval: Doc<"approvals"> | null = null;
       if (approvalId) {
@@ -181,7 +188,7 @@ export function toRefusal(error: ConvexError<Refusal | string>): Refusal {
 const same = (a: unknown, b: unknown) =>
   compareValues(a as never, b as never) === 0;
 
-const isFrom = (record: Actor, actor: Actor) =>
+export const isFrom = (record: Actor, actor: Actor) =>
   record.workspaceId === actor.workspaceId &&
   record.userId === actor.userId &&
   same(record.caller, actor.caller);
@@ -250,7 +257,7 @@ async function entriesFor(ctx: QueryCtx, actor: Actor, requestId: string) {
   return entries.filter((entry) => isFrom(entry, actor));
 }
 
-function approvalOutcome(approval: Doc<"approvals">): Outcome {
+export function approvalOutcome(approval: Doc<"approvals">): Outcome {
   switch (approval.status) {
     case "pending":
     case "approved":

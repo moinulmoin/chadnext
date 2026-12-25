@@ -1,0 +1,76 @@
+---
+title: Connect your agent
+---
+
+People can let Claude, ChatGPT, Cursor or a script use the app for them. The app is an MCP server, and an agent gets the same rules as the website: the same workspace, the same credits, and approval before it changes anything.
+
+## Connect an agent
+
+1. Open **Connected agents** in the dashboard and copy the server address. Locally it is `http://127.0.0.1:3211/mcp`; in production it is `https://<your-deployment>.convex.site/mcp`.
+2. Add it to your agent as a remote MCP server. In Claude Code:
+
+   ```bash
+   claude mcp add --transport http chadnext http://127.0.0.1:3211/mcp
+   ```
+
+   Then run `/mcp` inside Claude Code to sign in. ChatGPT and Claude on the web run in the cloud, so they need a deployed address.
+3. The agent opens a page in the app. Sign in, check which agent is asking, choose **Read only** or **Read and write**, and press **Connect**.
+
+| Tool | Access | What it does |
+|---|---|---|
+| `list_runs`, `get_run` | Read | The newest runs, and one run with its output |
+| `get_usage` | Read | Run counts, plan and credits |
+| `check_request` | Read | What became of a request that needed approval |
+| `create_run`, `retry_run`, `delete_run` | Read and write | Ask to change something |
+
+A request to change something returns `needs_approval` with a link to the **Approvals** page. Nothing happens until a person approves it there. The agent then calls `check_request` to get the result. Requests expire after 24 hours.
+
+## Use an API key
+
+For scripts, create a key on the same page. It is read-only unless you choose otherwise, shown once, and works until you revoke it. It uses the same address and tools:
+
+```bash
+curl http://127.0.0.1:3211/mcp \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_runs","arguments":{}}}'
+```
+
+## Disconnect
+
+Press **Disconnect** or **Revoke** on the same page. The next call is refused, and anything the agent was still waiting for can no longer be approved.
+
+## Change what agents can do
+
+- **Who has to ask**: `needsApproval.agent` in `src/config/actions.ts`.
+- **Limits**: `src/config/agents.ts` sets requests per minute for each connection and each workspace, and connections per person.
+- **Tools**: `convex/mcp.ts`. See "Add an action" in `AGENTS.md`.
+
+## Turn it off
+
+Set `enabled: false` in `src/config/agents.ts`. The MCP server, the connect page, the dashboard page and every key stop working. Set it back and existing connections work again.
+
+## Remove it
+
+Delete these files:
+
+```bash
+rm -r convex/mcp.ts convex/connections.ts src/config/agents.ts \
+  src/app/connect src/app/dashboard/agents src/components/agents \
+  tests/mcp.ts tests/mcp.test.ts tests/mcp-off.test.ts content/docs/agents.mdx
+```
+
+Delete the lines marked `agent-access`, and everything between `agent-access: start` and `agent-access: end`, in:
+
+- `convex/convex.config.ts`
+- `convex/http.ts`
+- `convex/approvals.ts`
+- `src/components/dashboard/dashboard-shell.tsx`
+- `tests/actions.test.ts`
+- `tests/convex.ts`
+
+Also delete the links to this page in `README.md`, `AGENTS.md` and `content/docs/index.mdx`.
+
+Then run `pnpm remove @convex-dev/mcp`, start `pnpm dev` once to regenerate `convex/_generated/`, and run `pnpm check`.
+
+The `agent` caller and the `agentConnections` table stay. They are part of the shared rules, and with nothing left to create a connection, every call from an agent is refused.

@@ -20,7 +20,7 @@ import authConfig from "./auth.config";
 import { EMAIL_NOT_CONFIGURED, emailDelivery, githubCredentials } from "./signIn";
 import { createPersonalWorkspace } from "./workspaces";
 
-const siteUrl =
+export const siteUrl =
   process.env.BETTER_AUTH_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
 
 /**

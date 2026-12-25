@@ -12,6 +12,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { errorMessage, timeAgo } from "@/lib/utils";
 
+/** Tells apart two connections with the same name. */
+export const shortId = (connectionId: string) => connectionId.slice(4, 8);
+
 /** What is acting for the user, as the approval and activity pages name it. */
 export function callerName(caller: Approval["caller"], userName = "You") {
   switch (caller.kind) {
@@ -20,7 +23,7 @@ export function callerName(caller: Approval["caller"], userName = "You") {
     case "sigma":
       return "Sigma";
     case "agent":
-      return caller.name;
+      return `${caller.name} #${shortId(caller.connectionId)}`;
   }
 }
 

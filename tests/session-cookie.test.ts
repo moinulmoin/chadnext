@@ -56,6 +56,26 @@ test("a signed-in user is sent from the login page to the dashboard", async () =
   await expect(DashboardLayout({ children: null })).resolves.toBeDefined();
 });
 
+test("signing in returns to a path in this app, never to another site", async () => {
+  session.valid = true;
+  const goTo = (next: string) =>
+    LoginPage({ searchParams: Promise.resolve({ next }) });
+
+  await expect(goTo("/connect?request=abc")).rejects.toThrow(
+    /redirect to \/connect\?request=abc$/,
+  );
+  for (const next of [
+    "https://evil.example",
+    "//evil.example",
+    "/\\evil.example",
+    "/.//evil.example",
+    "javascript:alert(1)",
+    "",
+  ]) {
+    await expect(goTo(next)).rejects.toThrow(/redirect to \/dashboard$/);
+  }
+});
+
 test("a visitor without a cookie is sent to the login page", () => {
   expect(visit("/dashboard/runs")).toBe("http://localhost:3000/login");
 });

@@ -52,18 +52,34 @@ export async function requireMember(ctx: QueryCtx, scope: Scope): Promise<void> 
 }
 
 /**
- * An action that only reads. Every caller uses the same one, and membership is
+ * `requireMember`, and an outside agent must also still be connected, for this
+ * user and in this workspace.
+ */
+export async function requireCaller(ctx: QueryCtx, actor: Actor): Promise<void> {
+  await requireMember(ctx, actor);
+  if (actor.caller.kind !== "agent") return;
+  const connection = await ctx.db.get(actor.caller.connectionId);
+  if (
+    connection?.userId !== actor.userId ||
+    connection.workspaceId !== actor.workspaceId
+  ) {
+    throw new ConvexError("This agent is not connected.");
+  }
+}
+
+/**
+ * An action that only reads. Every caller uses the same one, and access is
  * checked first. Actions that write use `writeAction` (convex/actions.ts).
  */
 export function readAction<Args extends PropertyValidators, Result>(spec: {
   args: Args;
-  handler: (ctx: QueryCtx, args: Scope & ObjectType<Args>) => Promise<Result>;
+  handler: (ctx: QueryCtx, args: Actor & ObjectType<Args>) => Promise<Result>;
 }): RegisteredQuery<"internal", Actor & ObjectType<Args>, Promise<Result>> {
   return internalQuery({
     args: { ...spec.args, ...actorArgs },
     handler: async (ctx, args) => {
       const call = args as unknown as Actor & ObjectType<Args>;
-      await requireMember(ctx, call);
+      await requireCaller(ctx, call);
       return await spec.handler(ctx, call);
     },
   }) as unknown as RegisteredQuery<
