@@ -99,6 +99,6 @@ Delete the lines marked `connectors`, and everything between `connectors: start`
 
 Also delete the **Connectors** part of `example.env`, and the links to this page in `README.md`, `AGENTS.md` and `content/docs/index.mdx`.
 
-Then run `pnpm remove @ai-sdk/mcp @ai-sdk/provider-utils`, start `pnpm dev` once to regenerate `convex/_generated/`, and run `pnpm check`.
+Then run `pnpm remove @ai-sdk/mcp`, start `pnpm dev` once to regenerate `convex/_generated/`, and run `pnpm check`. Keep `@ai-sdk/provider-utils`: without it `@convex-dev/agent` gets a newer version that does not match `ai`, and the typecheck fails.
 
 Convex refuses the new schema while `activity` holds rows for connecting, disconnecting or lookups, so delete those rows, and the three `connector` tables, in the Convex dashboard.
