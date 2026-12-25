@@ -564,6 +564,35 @@ test.each(names)("%s is refused on a read-only connection", async (name) => {
   expect(await w.alice.as.query(api.approvals.listPending, {})).toEqual([]);
 });
 
+test.each(names)(
+  "%s approved after its connection became read-only is refused for good",
+  async (name) => {
+    const w = await world();
+    const approvalId = await w.ask(name, "agent", { requestId: "r1" });
+    const setAccess = (access: "read" | "write") =>
+      w.t.run((ctx) =>
+        ctx.db.patch(connectionOf(callers.agent), { access }),
+      );
+    await setAccess("read");
+    const before = await w.data();
+
+    const reason = "This connection can only read.";
+    expect(await w.decide(approvalId, true)).toMatchObject({
+      status: "refused",
+      reason,
+    });
+    await setAccess("write");
+    expect(await w.call(name, "agent", { requestId: "r1", approvalId })).toEqual(
+      { status: "refused", message: NO_APPROVAL },
+    );
+    expect(await w.call(name, "agent", { requestId: "r1" })).toEqual({
+      status: "refused",
+      message: reason,
+    });
+    expect(await w.data()).toEqual(before);
+  },
+);
+
 test.each(kinds)("reads by %s need membership", async (kind) => {
   const w = await world();
   const outsider = { ...w.actor(kind), userId: w.bob.userId };

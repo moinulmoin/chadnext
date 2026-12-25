@@ -30,18 +30,22 @@ type Subscription = Doc<"subscriptions">;
 export const planValidator = v.union(v.literal("free"), v.literal("pro"));
 
 export function planForProduct(productId: string): PlanId | null {
-  return productId === process.env.POLAR_PRO_PRODUCT_ID?.trim() ? "pro" : null;
+  const pro = process.env.POLAR_PRO_PRODUCT_ID?.trim();
+  return pro && productId === pro ? "pro" : null;
 }
 
 // ---------------------------------------------------------------------------
 // Plan: derived from what verified Polar events stored (convex/billing.ts)
 // ---------------------------------------------------------------------------
 
-/** Polar starts a renewal's period before it has charged for it. */
+/**
+ * Polar starts a renewal's period before it has charged for it. The payment
+ * for a later period can also arrive while this one is still current.
+ */
 function isPaid(subscription: Subscription): boolean {
   return (
     subscription.status === "trialing" ||
-    subscription.paidPeriodStart === subscription.currentPeriodStart
+    (subscription.paidPeriodStart ?? 0) >= subscription.currentPeriodStart
   );
 }
 

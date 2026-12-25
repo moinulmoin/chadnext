@@ -251,6 +251,37 @@ test("a renewal grants new credits when it is paid, not before", async () => {
   expect(await w.shown()).toEqual({ plan: "pro", balance: proPlan.credits });
 });
 
+test("a payment for the next period keeps the current one paid", async () => {
+  const march = {
+    current_period_start: "2026-03-15T10:00:00Z",
+    current_period_end: "2026-04-15T10:00:00Z",
+  };
+  const w = await onPro();
+  vi.setSystemTime(new Date(february.current_period_start));
+  await w.deliver(w.paidOrder(february));
+  await spendAll(w.t, w.alice.workspaceId, 50);
+
+  // March's order carries an older time, so February stays current.
+  await w.deliver(w.paidOrder(march, { at: "2026-02-15T09:59:00Z" }));
+  vi.setSystemTime(new Date("2026-02-16T10:00:00Z"));
+  await w.deliver(w.subscriptionEvent({ ...february, status: "past_due" }));
+  expect(await w.shown()).toEqual({ plan: "pro", balance: 50 });
+
+  vi.setSystemTime(new Date(march.current_period_start));
+  await w.deliver(w.subscriptionEvent(march));
+  await w.deliver(w.paidOrder(march));
+  expect(await w.shown()).toEqual({ plan: "pro", balance: proPlan.credits });
+
+  const entries = await w.t.run((ctx) => ctx.db.query("creditLedger").collect());
+  const grants = entries.filter(
+    ({ kind, amount, workspaceId }) =>
+      kind === "grant" &&
+      amount === proPlan.credits &&
+      workspaceId === w.alice.workspaceId,
+  );
+  expect(grants).toHaveLength(3); // January, February and March.
+});
+
 test("a failed renewal drops to Free until it is paid", async () => {
   const w = await onPro();
   vi.setSystemTime(new Date(february.current_period_start));
@@ -313,6 +344,13 @@ test("a trial grants credits without a payment", async () => {
   const w = await world();
   await w.deliver(w.subscriptionEvent({ status: "trialing" }));
   expect(await w.shown()).toEqual({ plan: "pro", balance: proPlan.credits });
+});
+
+test.each(["", "  "])("no product is Pro when its id is set to %j", async (id) => {
+  vi.stubEnv("POLAR_PRO_PRODUCT_ID", id);
+  const w = await world();
+  await w.deliver(w.paidOrder({ product_id: "" }));
+  expect(await w.shown()).toEqual({ plan: "free", balance: freePlan.credits });
 });
 
 test("events that do not concern a plan change nothing", async () => {
