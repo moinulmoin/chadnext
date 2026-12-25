@@ -60,7 +60,7 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased flex flex-col min-h-screen`}
       >
-        <RootProvider>
+        <RootProvider search={{ enabled: false }}>
           <QueryProvider>
             <PostHogProvider>
               <ConvexClientProvider>

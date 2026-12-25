@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values"
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
 
@@ -33,4 +34,12 @@ export function timeAgo(timestamp: number) {
   }
 
   return `${Math.floor(months / 12)}y ago`
+}
+
+/** ConvexError keeps the user-facing text in `data`; `message` is a server trace. */
+export function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ConvexError && typeof error.data === "string") {
+    return error.data;
+  }
+  return error instanceof Error ? error.message : fallback;
 }

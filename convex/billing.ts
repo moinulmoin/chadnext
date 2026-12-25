@@ -3,9 +3,10 @@
    codegen; mirrors the established pattern across convex/. */
 
 import { Polar } from "@convex-dev/polar";
-import { ConvexError, type GenericId, v } from "convex/values";
+import { ConvexError, type GenericId, type Infer, v } from "convex/values";
 
 import { components, internal } from "./_generated/api";
+import type { DataModel } from "./_generated/dataModel";
 import { action, internalQuery, query } from "./_generated/server";
 import { authComponent } from "./auth";
 
@@ -41,10 +42,10 @@ function isBillingConfigured(): boolean {
   return Boolean(process.env.POLAR_ORGANIZATION_TOKEN?.trim()) && proProductId() !== null;
 }
 
-export const polar = new Polar(components.polar, {
+export const polar = new Polar<DataModel>(components.polar, {
   // Used by the component's checkout/portal helpers. Must work in action
   // contexts (no ctx.db), so it resolves via an internal query.
-  getUserInfo: async (ctx) => {
+  getUserInfo: async (ctx): Promise<{ userId: string; email: string }> => {
     const user = await ctx.runQuery(internal.users.getCurrentUserInfoInternal, {});
     return user ?? { userId: "", email: "" };
   },
@@ -98,7 +99,7 @@ const subscriptionStateValidator = v.object({
 export const getUserSubscription = query({
   args: {},
   returns: subscriptionStateValidator,
-  handler: async (ctx) => {
+  handler: async (ctx): Promise<Infer<typeof subscriptionStateValidator>> => {
     const userId = await requireViewer(ctx);
     const configured = isBillingConfigured();
 
@@ -112,7 +113,7 @@ export const getUserSubscription = query({
       };
     }
 
-    const plan = await ctx.runQuery(internal.billing.getUserPlanInternal, {
+    const plan: "free" | "pro" = await ctx.runQuery(internal.billing.getUserPlanInternal, {
       userId,
     });
 

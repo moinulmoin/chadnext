@@ -21,13 +21,13 @@ export function Footer() {
             <h3 className="font-semibold text-sm">Product</h3>
             <ul className="space-y-2 text-sm text-muted-foreground">
               <li>
-                <Link href="#features" className="hover:text-primary transition-colors">Features</Link>
+                <Link href="/#features" className="hover:text-primary transition-colors">Features</Link>
               </li>
               <li>
-                <Link href="#pricing" className="hover:text-primary transition-colors">Pricing</Link>
+                <Link href="/#pricing" className="hover:text-primary transition-colors">Pricing</Link>
               </li>
               <li>
-                <Link href="#faq" className="hover:text-primary transition-colors">FAQ</Link>
+                <Link href="/#faq" className="hover:text-primary transition-colors">FAQ</Link>
               </li>
             </ul>
           </div>

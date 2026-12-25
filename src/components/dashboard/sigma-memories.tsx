@@ -5,6 +5,7 @@ import { BrainCircuit, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "../../../convex/_generated/api";
+import type { Id } from "../../../convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -16,13 +17,9 @@ export function SigmaMemories() {
   const memoriesQuery = useQuery(api.sigma.listMemories, {});
   const deleteMemory = useMutation(api.sigma.deleteMemory);
 
-  const memories = (memoriesQuery ?? []) as Array<{
-    _id: string;
-    content: string;
-    createdAt: number;
-  }>;
+  const memories = memoriesQuery ?? [];
 
-  const handleDelete = async (memoryId: string) => {
+  const handleDelete = async (memoryId: Id<"sigmaMemories">) => {
     try {
       await deleteMemory({ memoryId });
       toast.success("Memory deleted");

@@ -3,8 +3,8 @@
    codegen; mirrors the established pattern across convex/. */
 
 import { generateText } from "ai";
-import { paginationOptsValidator } from "convex/server";
-import { ConvexError, type GenericId, v } from "convex/values";
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
+import { ConvexError, type GenericId, type Infer, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import {
@@ -118,11 +118,7 @@ Add \`VERCEL_AI_GATEWAY_API_KEY\` (or \`OPENAI_API_KEY\` / \`ANTHROPIC_API_KEY\`
 
 export const list = query({
   args: { paginationOpts: paginationOptsValidator },
-  returns: v.object({
-    page: v.array(runValidator),
-    isDone: v.boolean(),
-    continueCursor: v.string(),
-  }),
+  returns: paginationResultValidator(runValidator),
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
 
@@ -152,7 +148,7 @@ export const get = query({
 export const getStats = query({
   args: {},
   returns: statsValidator,
-  handler: async (ctx) => {
+  handler: async (ctx): Promise<Infer<typeof statsValidator>> => {
     const userId = await requireUserId(ctx);
     return await ctx.runQuery(internal.runs.getStatsInternal, { userId });
   },
@@ -161,7 +157,7 @@ export const getStats = query({
 export const createRun = mutation({
   args: { instruction: v.string() },
   returns: v.id("runs"),
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<GenericId<"runs">> => {
     const userId = await requireUserId(ctx);
 
     // Abuse guard independent of plan quota (30/hour): a burst of creates
@@ -186,7 +182,7 @@ export const createRun = mutation({
 export const retryRun = mutation({
   args: { runId: v.id("runs") },
   returns: v.null(),
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<null> => {
     const userId = await requireUserId(ctx);
     return await ctx.runMutation(internal.runs.retryRunInternal, {
       userId,
@@ -198,7 +194,7 @@ export const retryRun = mutation({
 export const deleteRun = mutation({
   args: { runId: v.id("runs") },
   returns: v.null(),
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<null> => {
     const userId = await requireUserId(ctx);
     return await ctx.runMutation(internal.runs.deleteRunInternal, {
       userId,

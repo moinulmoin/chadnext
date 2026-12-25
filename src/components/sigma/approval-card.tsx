@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Check, Loader2, ShieldAlert, X } from "lucide-react";
 import { toast } from "sonner";
 
+import type { Id } from "../../../convex/_generated/dataModel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -36,11 +37,11 @@ export function SigmaApprovalCard({
   onApprove,
   onDeny,
 }: {
-  approvalId: string;
+  approvalId: Id<"approvals">;
   toolName: string;
   args: string;
-  onApprove: (approvalId: string) => Promise<void>;
-  onDeny: (approvalId: string) => Promise<void>;
+  onApprove: (approvalId: Id<"approvals">) => Promise<void>;
+  onDeny: (approvalId: Id<"approvals">) => Promise<void>;
 }) {
   const [isBusy, setIsBusy] = useState(false);
   const [decision, setDecision] = useState<"approved" | "denied" | null>(null);

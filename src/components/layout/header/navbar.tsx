@@ -21,13 +21,13 @@ export function Navbar() {
         </Link>
 
         <nav className="hidden md:flex items-center gap-6">
-          <Link href="#features" className="text-sm font-medium hover:text-primary transition-colors">
+          <Link href="/#features" className="text-sm font-medium hover:text-primary transition-colors">
             Features
           </Link>
-          <Link href="#pricing" className="text-sm font-medium hover:text-primary transition-colors">
+          <Link href="/#pricing" className="text-sm font-medium hover:text-primary transition-colors">
             Pricing
           </Link>
-          <Link href="#faq" className="text-sm font-medium hover:text-primary transition-colors">
+          <Link href="/#faq" className="text-sm font-medium hover:text-primary transition-colors">
             FAQ
           </Link>
           <Link href="/docs" className="text-sm font-medium hover:text-primary transition-colors">
@@ -53,21 +53,21 @@ export function Navbar() {
         <div className="md:hidden border-t bg-background">
           <div className="container py-4 flex flex-col gap-4">
             <Link 
-              href="#features" 
+              href="/#features" 
               className="text-sm font-medium hover:text-primary transition-colors"
               onClick={() => setIsOpen(false)}
             >
               Features
             </Link>
             <Link 
-              href="#pricing" 
+              href="/#pricing" 
               className="text-sm font-medium hover:text-primary transition-colors"
               onClick={() => setIsOpen(false)}
             >
               Pricing
             </Link>
             <Link
-              href="#faq"
+              href="/#faq"
               className="text-sm font-medium hover:text-primary transition-colors"
               onClick={() => setIsOpen(false)}
             >

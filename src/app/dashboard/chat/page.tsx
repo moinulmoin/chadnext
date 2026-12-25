@@ -5,12 +5,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { convexQuery } from "@convex-dev/react-query";
 import { useQuery } from "@tanstack/react-query";
-import { optimisticallySendMessage, useUIMessages } from "@convex-dev/agent/react";
-import { useMutation } from "convex/react";
+import { useUIMessages } from "@convex-dev/agent/react";
+import { useAction, useMutation } from "convex/react";
 import { Bot, Loader2, Plus, Send, Square, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
 import { SigmaApprovalCard } from "@/components/sigma/approval-card";
 import { SigmaChatMessage } from "@/components/sigma/chat-message";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 const THREADS_PAGE_SIZE = 30;
 const MESSAGES_PAGE_SIZE = 100;
@@ -71,9 +72,7 @@ function SigmaChat() {
   });
 
   const createThread = useMutation(api.sigma.createThread);
-  const sendMessage = useMutation(api.sigma.sendMessage).withOptimisticUpdate(
-    optimisticallySendMessage(api.sigma.listThreadMessages),
-  );
+  const sendMessage = useAction(api.sigma.sendMessage);
   const approveToolCall = useMutation(api.sigma.approveToolCall);
   const denyToolCall = useMutation(api.sigma.denyToolCall);
   const stopStream = useMutation(api.sigma.stopStream);
@@ -105,20 +104,18 @@ function SigmaChat() {
       await sendMessage({ threadId, prompt });
     } catch (error) {
       setInput(prompt);
-      toast.error(
-        error instanceof Error ? error.message : "Failed to send message.",
-      );
+      toast.error(errorMessage(error, "Failed to send message."));
     } finally {
       setIsSending(false);
     }
   };
 
-  const handleApprove = async (approvalId: string) => {
+  const handleApprove = async (approvalId: Id<"approvals">) => {
     if (!activeThreadId) return;
     await approveToolCall({ threadId: activeThreadId, approvalId });
   };
 
-  const handleDeny = async (approvalId: string) => {
+  const handleDeny = async (approvalId: Id<"approvals">) => {
     if (!activeThreadId) return;
     await denyToolCall({ threadId: activeThreadId, approvalId });
   };
@@ -253,7 +250,7 @@ function SigmaChat() {
                   streaming={message.status === "streaming"}
                 />
               ))}
-              {(approvalsQuery.data ?? []).map((approval: { _id: string; toolName: string; args: string }) => (
+              {(approvalsQuery.data ?? []).map((approval) => (
                 <SigmaApprovalCard
                   key={approval._id}
                   approvalId={approval._id}

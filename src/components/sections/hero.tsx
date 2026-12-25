@@ -13,7 +13,7 @@ function HeroVisual() {
   return (
     <div
       aria-hidden="true"
-      className="relative mt-16 w-full max-w-5xl sm:mt-24"
+      className="relative mx-auto mt-16 w-full max-w-5xl sm:mt-24"
     >
       {/* Glow accents */}
       <div className="absolute inset-x-0 -top-16 mx-auto h-48 max-w-3xl rounded-full bg-primary/15 blur-3xl" />
