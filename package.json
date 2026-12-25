@@ -60,6 +60,7 @@
     "react-markdown": "^10.1.0",
     "remeda": "^2.33.6",
     "sonner": "^2.0.7",
+    "standardwebhooks": "^1.0.0",
     "tailwind-merge": "^3.4.0",
     "type-fest": "^5.4.4",
     "zod": "^4.3.6"

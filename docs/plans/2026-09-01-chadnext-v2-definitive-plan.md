@@ -129,7 +129,7 @@ Then: **v2.1** (proactive cron nudges, feedback aggregation) → **Phase 2** (MC
 
 ## 8. Guardrails (what V2 will NOT have)
 
-RAG/uploads/embeddings · MCP connectors (in-bound) · admin panel · teams/orgs · notification center · analytics dashboards · >7 agent tools · more auth providers · usage-based billing · middleware.ts · tailwind.config.js · monorepo split · Pro anything.
+RAG/uploads/embeddings · MCP connectors (in-bound) · admin panel · team invites and roles · notification center · analytics dashboards · >7 agent tools · more auth providers · overage billing and credit top-ups · middleware.ts · tailwind.config.js · monorepo split · Pro anything.
 
 ## 9. Success criteria
 
@@ -150,5 +150,5 @@ RAG/uploads/embeddings · MCP connectors (in-bound) · admin panel · teams/orgs
 Hardening that landed after the adversarial review pass, so this doc matches the code:
 
 - **Stuck-run reaper cron** — `convex/crons.ts` (every 5 min) fails runs stuck in `running` >10 min ("Timed out") and re-dispatches `queued` runs older than 2 min, so a crashed processor can't strand a run forever.
-- **`usageCounters` ledger** — daily per-user usage is tracked in a dedicated table (`by_userId_and_day`) instead of being derived ad hoc from run scans; quota checks read the ledger.
+- **Workspaces and credits** (2026-12, replaces the daily run limit and "fixed-tier billing only" above) — every record belongs to a workspace; plans grant credits per period, recorded in `creditLedger`, and runs stop when they run out.
 - **Approval consumed state** — approvals are single-use: `assertApprovedToolCall` transitions the record to a consumed state on execution, so a captured approval id can't replay the write.

@@ -1,14 +1,18 @@
 import { Html } from "@react-email/html";
 import { Text } from "@react-email/text";
 
+import { proPlan } from "../src/config/subscription";
+
 interface SubscriptionEmailProps {
   planName?: string;
+  credits?: number;
   name?: string;
   appName?: string;
 }
 
 export function SubscriptionEmail({
-  planName = "Pro",
+  planName = proPlan.name,
+  credits = proPlan.credits,
   name,
   appName = "ChadNext",
 }: SubscriptionEmailProps) {
@@ -28,8 +32,8 @@ export function SubscriptionEmail({
 
           <div style={featureList}>
             <Text style={featureText}>
-              <strong>🚀 Unlimited Access:</strong> No more limits on your
-              projects and usage.
+              <strong>🚀 More Credits:</strong>{" "}
+              {credits.toLocaleString("en-US")} credits every month.
             </Text>
             <Text style={featureText}>
               <strong>⚡ Priority Support:</strong> Get faster responses from our

@@ -1,12 +1,10 @@
-/* eslint-disable @typescript-eslint/no-explicit-any
-   -- loose ctx/any types until `npx convex dev` generates the real
-   codegen; mirrors the established pattern across convex/. */
-
 import { generateText } from "ai";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
-import { ConvexError, type GenericId, type Infer, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 
-import { internal } from "./_generated/api";
+import { creditCosts } from "../src/config/subscription";
+import { api, internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   action,
   internalAction,
@@ -14,14 +12,24 @@ import {
   internalQuery,
   mutation,
   query,
+  type ActionCtx,
+  type MutationCtx,
+  type QueryCtx,
 } from "./_generated/server";
+import {
+  isMember,
+  requireMember,
+  requireViewer,
+  requireWorkspace,
+  scopeArgs,
+  type Scope,
+} from "./access";
 import {
   aiProvider,
   defaultModelId,
   resolveLanguageModel,
 } from "./aiConfig";
-import { authComponent } from "./auth";
-import { FREE_RUNS_PER_DAY } from "./limits";
+import { chargeCredits, refundCredits } from "./credits";
 import { limiter } from "./rateLimiter";
 
 const MAX_INSTRUCTION_LENGTH = 2000;
@@ -36,6 +44,7 @@ const ESTIMATED_COST_CENTS_PER_1K_TOKENS = 1;
 const runValidator = v.object({
   _id: v.id("runs"),
   _creationTime: v.number(),
+  workspaceId: v.id("workspaces"),
   userId: v.id("users"),
   instruction: v.string(),
   status: v.union(
@@ -51,6 +60,9 @@ const runValidator = v.object({
   model: v.string(),
   createdAt: v.number(),
   completedAt: v.optional(v.number()),
+  attempt: v.number(),
+  startedAt: v.optional(v.number()),
+  requestId: v.optional(v.string()),
   isSeed: v.optional(v.boolean()),
 });
 
@@ -60,25 +72,43 @@ const statsValidator = v.object({
   tokensThisMonth: v.number(),
 });
 
-/**
- * Resolve the signed-in app user (better-auth identity → users row).
- * Works in query/mutation contexts; actions resolve via
- * `internal.users.getUserIdInternal` (scheduler/action contexts carry no auth).
- */
-async function requireUserId(ctx: unknown): Promise<GenericId<"users">> {
-  const authUser = await authComponent.safeGetAuthUser(ctx as any);
-  if (!authUser) {
-    throw new ConvexError("Unauthorized");
+type RunScope = Scope & { runId: Id<"runs"> };
+
+/** A run in this workspace, for a member of it. */
+async function requireRun(ctx: QueryCtx, { runId, ...scope }: RunScope) {
+  const run = await ctx.db.get(runId);
+  if (
+    !run ||
+    run.workspaceId !== scope.workspaceId ||
+    !(await isMember(ctx, scope))
+  ) {
+    throw new ConvexError("Run not found");
   }
-  const user = await (ctx as { db: any }).db
-    .query("users")
-    .withIndex("by_email", (q: any) => q.eq("email", authUser.email))
-    .first();
-  if (!user) {
-    throw new ConvexError("Unauthorized");
-  }
-  return user._id as GenericId<"users">;
+  return run;
 }
+
+/** Where the signed-in user reaches this run, or null if they may not. */
+async function viewerRunScope(
+  ctx: QueryCtx,
+  runId: Id<"runs">,
+): Promise<RunScope | null> {
+  const { _id: userId } = await requireViewer(ctx);
+  const run = await ctx.db.get(runId);
+  if (!run) return null;
+  const scope = { workspaceId: run.workspaceId, userId };
+  return (await isMember(ctx, scope)) ? { ...scope, runId } : null;
+}
+
+async function requireViewerRunScope(ctx: QueryCtx, runId: Id<"runs">) {
+  const scope = await viewerRunScope(ctx, runId);
+  if (!scope) {
+    throw new ConvexError("Run not found");
+  }
+  return scope;
+}
+
+const chargeKey = (run: { _id: Id<"runs">; attempt: number }) =>
+  `run:${run._id}:${run.attempt}`;
 
 function startOfUtcDay(time = Date.now()): number {
   const now = new Date(time);
@@ -88,14 +118,6 @@ function startOfUtcDay(time = Date.now()): number {
 function startOfUtcMonth(time = Date.now()): number {
   const now = new Date(time);
   return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
-}
-
-/** UTC calendar day as "YYYY-MM-DD" — the usageCounters bucket key. */
-function utcDayString(time = Date.now()): string {
-  const now = new Date(time);
-  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-${String(
-    now.getUTCDate(),
-  ).padStart(2, "0")}`;
 }
 
 function estimateTokens(text: string): number {
@@ -111,7 +133,7 @@ function mockArtifact(instruction: string): string {
 
 This is deterministic mock output so the full run loop works with zero API keys. ChadNext runs in mock mode because no AI provider key is configured.
 
-In real mode, the finished artifact would appear here: a concise, well-structured markdown answer produced by the configured model (Vercel AI Gateway → OpenAI → Anthropic priority). Everything else behaves identically in both modes — the status machine (queued → running → succeeded/failed), token and cost metering, the artifact viewer, retry, and the free-tier daily run limit.
+In real mode, the finished artifact would appear here: a concise, well-structured markdown answer produced by the configured model (Vercel AI Gateway → OpenAI → Anthropic priority). Everything else behaves identically in both modes — the status machine (queued → running → succeeded/failed), token and cost metering, the artifact viewer, retry, and credits.
 
 Add \`VERCEL_AI_GATEWAY_API_KEY\` (or \`OPENAI_API_KEY\` / \`ANTHROPIC_API_KEY\`) to your deployment env to switch future runs to a real model.`;
 }
@@ -120,11 +142,11 @@ export const list = query({
   args: { paginationOpts: paginationOptsValidator },
   returns: paginationResultValidator(runValidator),
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const { workspaceId } = await requireWorkspace(ctx);
 
     return await ctx.db
       .query("runs")
-      .withIndex("by_userId", (q: any) => q.eq("userId", userId))
+      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", workspaceId))
       .order("desc")
       .paginate(args.paginationOpts);
   },
@@ -134,14 +156,8 @@ export const get = query({
   args: { runId: v.id("runs") },
   returns: v.union(runValidator, v.null()),
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
-    const run = await ctx.db.get(args.runId);
-
-    if (!run || run.userId !== userId) {
-      return null;
-    }
-
-    return run;
+    const scope = await viewerRunScope(ctx, args.runId);
+    return scope && (await ctx.db.get(scope.runId));
   },
 });
 
@@ -149,21 +165,24 @@ export const getStats = query({
   args: {},
   returns: statsValidator,
   handler: async (ctx): Promise<Infer<typeof statsValidator>> => {
-    const userId = await requireUserId(ctx);
-    return await ctx.runQuery(internal.runs.getStatsInternal, { userId });
+    const scope = await requireWorkspace(ctx);
+    return await ctx.runQuery(internal.runs.getStatsInternal, scope);
   },
 });
 
 export const createRun = mutation({
-  args: { instruction: v.string() },
+  args: {
+    instruction: v.string(),
+    /** Any unique string; sending it again returns the same run. */
+    requestId: v.optional(v.string()),
+  },
   returns: v.id("runs"),
-  handler: async (ctx, args): Promise<GenericId<"runs">> => {
-    const userId = await requireUserId(ctx);
+  handler: async (ctx, args): Promise<Id<"runs">> => {
+    const scope = await requireWorkspace(ctx);
 
-    // Abuse guard independent of plan quota (30/hour): a burst of creates
-    // still respects the free daily cap below, but never hammers processing.
+    // Abuse guard independent of credits (30/hour).
     const status = await limiter.limit(ctx, "runCreation", {
-      key: userId,
+      key: scope.workspaceId,
       throws: false,
     });
     if (!status.ok) {
@@ -173,8 +192,8 @@ export const createRun = mutation({
     }
 
     return await ctx.runMutation(internal.runs.createRunInternal, {
-      userId,
-      instruction: args.instruction,
+      ...scope,
+      ...args,
     });
   },
 });
@@ -183,11 +202,8 @@ export const retryRun = mutation({
   args: { runId: v.id("runs") },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
-    const userId = await requireUserId(ctx);
-    return await ctx.runMutation(internal.runs.retryRunInternal, {
-      userId,
-      runId: args.runId,
-    });
+    const scope = await requireViewerRunScope(ctx, args.runId);
+    return await ctx.runMutation(internal.runs.retryRunInternal, scope);
   },
 });
 
@@ -195,11 +211,8 @@ export const deleteRun = mutation({
   args: { runId: v.id("runs") },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
-    const userId = await requireUserId(ctx);
-    return await ctx.runMutation(internal.runs.deleteRunInternal, {
-      userId,
-      runId: args.runId,
-    });
+    const scope = await requireViewerRunScope(ctx, args.runId);
+    return await ctx.runMutation(internal.runs.deleteRunInternal, scope);
   },
 });
 
@@ -210,16 +223,17 @@ export const deleteRun = mutation({
  * never doubles spend; completeRun/failRun ignore non-running runs so the
  * reaper's terminal states can never be overwritten by a late finisher.
  */
-async function runRunLoop(ctx: any, runId: GenericId<"runs">): Promise<null> {
+async function runRunLoop(ctx: ActionCtx, runId: Id<"runs">): Promise<null> {
   const run = await ctx.runQuery(internal.runs.getRunInternal, { runId });
   if (!run || run.status !== "queued") {
     return null; // Deleted, or already claimed/finished — nothing to do.
   }
 
-  const claimed = await ctx.runMutation(internal.runs.setRunRunning, {
-    runId,
-  });
-  if (!claimed) {
+  const attempt: number | null = await ctx.runMutation(
+    internal.runs.setRunRunning,
+    { runId },
+  );
+  if (attempt === null) {
     return null; // Lost the claim race; the winner owns this run.
   }
 
@@ -249,6 +263,7 @@ async function runRunLoop(ctx: any, runId: GenericId<"runs">): Promise<null> {
 
     await ctx.runMutation(internal.runs.completeRun, {
       runId,
+      attempt,
       output,
       tokensUsed,
       costCents,
@@ -256,6 +271,7 @@ async function runRunLoop(ctx: any, runId: GenericId<"runs">): Promise<null> {
   } catch (error) {
     await ctx.runMutation(internal.runs.failRun, {
       runId,
+      attempt,
       errorMessage:
         error instanceof Error ? error.message : "Run processing failed.",
     });
@@ -264,20 +280,13 @@ async function runRunLoop(ctx: any, runId: GenericId<"runs">): Promise<null> {
   return null;
 }
 
-/** UI path: the signed-in owner fires processing for their own run. */
+/** UI path: a signed-in member fires processing for a run they can see. */
 export const processRun = action({
   args: { runId: v.id("runs") },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const userId = await ctx.runQuery(internal.users.getUserIdInternal, {});
-    if (!userId) {
-      throw new ConvexError("Unauthorized");
-    }
-    const run = await ctx.runQuery(internal.runs.getRunInternal, {
-      runId: args.runId,
-    });
-
-    if (!run || run.userId !== userId) {
+  handler: async (ctx, args): Promise<null> => {
+    const run: unknown = await ctx.runQuery(api.runs.get, args);
+    if (!run) {
       throw new ConvexError("Run not found");
     }
 
@@ -299,18 +308,19 @@ export const processRunInternal = internalAction({
 });
 
 /**
- * Business logic below is owned by runs.ts and takes an explicit userId so
+ * Business logic below is owned by runs.ts and takes an explicit scope so
  * both the UI path (auth-derived) and the Sigma path (Confirm-Gate-approved,
  * scheduler-invoked) reuse it without duplication.
  */
 
 export const getStatsInternal = internalQuery({
-  args: { userId: v.id("users") },
+  args: scopeArgs,
   returns: statsValidator,
-  handler: async (ctx, args) => {
+  handler: async (ctx, scope) => {
+    await requireMember(ctx, scope);
     const runs = await ctx.db
       .query("runs")
-      .withIndex("by_userId", (q: any) => q.eq("userId", args.userId))
+      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", scope.workspaceId))
       .collect();
 
     const monthStart = startOfUtcMonth();
@@ -318,149 +328,118 @@ export const getStatsInternal = internalQuery({
 
     return {
       totalRuns: runs.length,
-      runsToday: runs.filter((run: any) => run.createdAt >= dayStart).length,
+      runsToday: runs.filter((run) => run.createdAt >= dayStart).length,
       tokensThisMonth: runs
-        .filter((run: any) => run.createdAt >= monthStart)
-        .reduce((sum: number, run: any) => sum + run.tokensUsed, 0),
+        .filter((run) => run.createdAt >= monthStart)
+        .reduce((sum, run) => sum + run.tokensUsed, 0),
     };
   },
 });
 
 export const listRecentInternal = internalQuery({
-  args: { userId: v.id("users"), limit: v.number() },
+  args: { ...scopeArgs, limit: v.number() },
   returns: v.array(runValidator),
-  handler: async (ctx, args) => {
+  handler: async (ctx, { limit, ...scope }) => {
+    await requireMember(ctx, scope);
     return await ctx.db
       .query("runs")
-      .withIndex("by_userId", (q: any) => q.eq("userId", args.userId))
+      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", scope.workspaceId))
       .order("desc")
-      .take(args.limit);
+      .take(limit);
   },
 });
 
 export const createRunInternal = internalMutation({
-  args: { userId: v.id("users"), instruction: v.string() },
+  args: {
+    ...scopeArgs,
+    instruction: v.string(),
+    requestId: v.optional(v.string()),
+  },
   returns: v.id("runs"),
-  handler: async (ctx, args) => {
-    const instruction = args.instruction.trim();
+  handler: async (ctx, { workspaceId, userId, requestId, ...args }) => {
+    await requireMember(ctx, { workspaceId, userId });
 
+    if (requestId !== undefined) {
+      const existing = await ctx.db
+        .query("runs")
+        .withIndex("by_workspaceId_and_requestId", (q) =>
+          q.eq("workspaceId", workspaceId).eq("requestId", requestId),
+        )
+        .unique();
+      if (existing) return existing._id;
+    }
+
+    const instruction = args.instruction.trim();
     if (instruction.length < 1 || instruction.length > MAX_INSTRUCTION_LENGTH) {
       throw new ConvexError(
         `Instruction must be between 1 and ${MAX_INSTRUCTION_LENGTH} characters.`,
       );
     }
 
-    const plan = await ctx.runQuery(internal.billing.getUserPlanInternal, {
-      userId: args.userId,
-    });
-
-    // Plan-gated quota (Free = 10 runs/day, Pro = unlimited), counted by an
-    // immutable per-day usage counter: deleting live rows can't rewind it.
-    // Seeded demo runs never touch the counter.
-    const day = utcDayString();
-    const counter = await ctx.db
-      .query("usageCounters")
-      .withIndex("by_userId_and_day", (q: any) =>
-        q.eq("userId", args.userId).eq("day", day),
-      )
-      .first();
-
-    if (plan !== "pro") {
-      if ((counter?.runsCreated ?? 0) >= FREE_RUNS_PER_DAY) {
-        throw new ConvexError(
-          `Free plan limited to ${FREE_RUNS_PER_DAY} runs per day. Upgrade to Pro for unlimited runs — see the Billing page.`,
-        );
-      }
-      if (counter) {
-        await ctx.db.patch(counter._id, { runsCreated: counter.runsCreated + 1 });
-      } else {
-        await ctx.db.insert("usageCounters", {
-          userId: args.userId,
-          day,
-          runsCreated: 1,
-        });
-      }
-    }
-
-    return await ctx.db.insert("runs", {
-      userId: args.userId,
+    const runId = await ctx.db.insert("runs", {
+      workspaceId,
+      userId,
       instruction,
       status: "queued",
       tokensUsed: 0,
       costCents: 0,
       model: defaultModelId(),
       createdAt: Date.now(),
+      attempt: 1,
+      requestId,
     });
+    // Throws when there are not enough credits, which undoes the insert.
+    await chargeCredits(ctx, {
+      workspaceId,
+      amount: creditCosts.run,
+      key: chargeKey({ _id: runId, attempt: 1 }),
+      description: `Run: ${instruction.slice(0, 80)}`,
+      runId,
+    });
+    return runId;
   },
 });
 
 export const retryRunInternal = internalMutation({
-  args: { userId: v.id("users"), runId: v.id("runs") },
+  args: { ...scopeArgs, runId: v.id("runs") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const run = await ctx.db.get(args.runId);
-
-    if (!run || run.userId !== args.userId) {
-      throw new ConvexError("Run not found");
-    }
+    const run = await requireRun(ctx, args);
     if (run.status !== "failed") {
       throw new ConvexError("Only failed runs can be retried.");
     }
 
-    // A retry re-spends tokens, so it counts against the free daily quota
-    // the same way a fresh run does (checked + incremented atomically here).
-    const plan = await ctx.runQuery(internal.billing.getUserPlanInternal, {
-      userId: args.userId,
+    // The failed attempt was refunded, so this one is charged like a new run.
+    const attempt = run.attempt + 1;
+    await chargeCredits(ctx, {
+      workspaceId: run.workspaceId,
+      amount: creditCosts.run,
+      key: chargeKey({ _id: run._id, attempt }),
+      description: `Retry: ${run.instruction.slice(0, 80)}`,
+      runId: run._id,
     });
-    if (plan !== "pro") {
-      const day = utcDayString();
-      const counter = await ctx.db
-        .query("usageCounters")
-        .withIndex("by_userId_and_day", (q: any) =>
-          q.eq("userId", args.userId).eq("day", day),
-        )
-        .first();
-      if ((counter?.runsCreated ?? 0) >= FREE_RUNS_PER_DAY) {
-        throw new ConvexError(
-          `Free plan limited to ${FREE_RUNS_PER_DAY} runs per day (retries included). Upgrade to Pro for unlimited runs — see the Billing page.`,
-        );
-      }
-      if (counter) {
-        await ctx.db.patch(counter._id, { runsCreated: counter.runsCreated + 1 });
-      } else {
-        await ctx.db.insert("usageCounters", {
-          userId: args.userId,
-          day,
-          runsCreated: 1,
-        });
-      }
-    }
-
-    await ctx.db.patch(args.runId, {
+    await ctx.db.patch(run._id, {
       status: "queued",
+      attempt,
       errorMessage: undefined,
     });
 
     // Self-healing: schedule processing so the retry never sits queued
     // waiting for a client trigger or the reaper.
     await ctx.scheduler.runAfter(0, internal.runs.processRunInternal, {
-      runId: args.runId,
+      runId: run._id,
     });
     return null;
   },
 });
 
+/** Deleting a run does not give its credits back; only failing does. */
 export const deleteRunInternal = internalMutation({
-  args: { userId: v.id("users"), runId: v.id("runs") },
+  args: { ...scopeArgs, runId: v.id("runs") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const run = await ctx.db.get(args.runId);
-
-    if (!run || run.userId !== args.userId) {
-      throw new ConvexError("Run not found");
-    }
-
-    await ctx.db.delete(args.runId);
+    const run = await requireRun(ctx, args);
+    await ctx.db.delete(run._id);
     return null;
   },
 });
@@ -473,26 +452,30 @@ export const getRunInternal = internalQuery({
 });
 
 /**
- * Compare-and-set claim: transitions queued → running and returns whether
- * THIS caller won. Losers must abort before any LLM work (see runRunLoop).
+ * Compare-and-set claim: transitions queued → running and returns the attempt
+ * THIS caller won, or null. Losers must abort before any LLM work.
  */
 export const setRunRunning = internalMutation({
   args: { runId: v.id("runs") },
-  returns: v.boolean(),
+  returns: v.union(v.number(), v.null()),
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
     if (!run || run.status !== "queued") {
-      return false;
+      return null;
     }
-    await ctx.db.patch(args.runId, { status: "running" });
-    return true;
+    await ctx.db.patch(args.runId, { status: "running", startedAt: Date.now() });
+    return run.attempt;
   },
 });
 
-/** Terminal-state guard: only a claimed ("running") run can complete. */
+/**
+ * Terminal-state guard: only the claimed ("running") attempt can finish. An
+ * earlier attempt that finishes late must not settle a retry.
+ */
 export const completeRun = internalMutation({
   args: {
     runId: v.id("runs"),
+    attempt: v.number(),
     output: v.string(),
     tokensUsed: v.number(),
     costCents: v.number(),
@@ -500,7 +483,7 @@ export const completeRun = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
-    if (!run || run.status !== "running") {
+    if (!run || run.status !== "running" || run.attempt !== args.attempt) {
       return null; // E.g. the reaper already failed it; never overwrite.
     }
     await ctx.db.patch(args.runId, {
@@ -515,20 +498,29 @@ export const completeRun = internalMutation({
   },
 });
 
-/** Terminal-state guard: only a claimed ("running") run can fail. */
+/** The only way a run becomes "failed": its credits go back with it. */
+async function markFailed(
+  ctx: MutationCtx,
+  run: Doc<"runs">,
+  errorMessage: string,
+) {
+  await ctx.db.patch(run._id, {
+    status: "failed",
+    errorMessage,
+    completedAt: Date.now(),
+  });
+  await refundCredits(ctx, chargeKey(run));
+}
+
+/** Same guard as completeRun. */
 export const failRun = internalMutation({
-  args: { runId: v.id("runs"), errorMessage: v.string() },
+  args: { runId: v.id("runs"), attempt: v.number(), errorMessage: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
-    if (!run || run.status !== "running") {
-      return null;
+    if (run && run.status === "running" && run.attempt === args.attempt) {
+      await markFailed(ctx, run, args.errorMessage);
     }
-    await ctx.db.patch(args.runId, {
-      status: "failed",
-      errorMessage: args.errorMessage,
-      completedAt: Date.now(),
-    });
     return null;
   },
 });
@@ -549,21 +541,20 @@ export const reapStuckRuns = internalMutation({
 
     const staleRunning = await ctx.db
       .query("runs")
-      .withIndex("by_status_and_createdAt", (q: any) =>
+      .withIndex("by_status_and_createdAt", (q) =>
         q.eq("status", "running").lt("createdAt", now - 10 * MINUTE),
       )
       .collect();
     for (const run of staleRunning) {
-      await ctx.db.patch(run._id, {
-        status: "failed",
-        errorMessage: "Timed out",
-        completedAt: now,
-      });
+      // A retried run can be old but only just started.
+      if ((run.startedAt ?? run.createdAt) < now - 10 * MINUTE) {
+        await markFailed(ctx, run, "Timed out");
+      }
     }
 
     const staleQueued = await ctx.db
       .query("runs")
-      .withIndex("by_status_and_createdAt", (q: any) =>
+      .withIndex("by_status_and_createdAt", (q) =>
         q.eq("status", "queued").lt("createdAt", now - 2 * MINUTE),
       )
       .collect();

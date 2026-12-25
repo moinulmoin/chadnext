@@ -1,37 +1,29 @@
-/* eslint-disable @typescript-eslint/no-explicit-any
-   -- loose ctx/any types until `npx convex dev` generates the real
-   codegen; mirrors the established pattern across convex/. */
-
 import { Polar } from "@convex-dev/polar";
-import { ConvexError, type GenericId, type Infer, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 
 import { components, internal } from "./_generated/api";
 import type { DataModel } from "./_generated/dataModel";
-import { action, internalQuery, query } from "./_generated/server";
-import { authComponent } from "./auth";
+import { action, internalMutation, query } from "./_generated/server";
+import { requireWorkspace } from "./access";
+import {
+  liveSubscription,
+  planValidator,
+  refreshCredits,
+  workspacePlan,
+} from "./credits";
 
 /**
- * Polar billing (Free/Pro fixed tiers — never usage-based/metered).
+ * Polar billing. A workspace is the customer.
  *
- * Built against the INSTALLED @convex-dev/polar 0.7.3 API surface:
- *  - `polar.getCurrentSubscription(ctx, { userId })` — reads the component's
- *    own subscriptions/products tables (kept in sync by Polar webhooks via
- *    `polar.registerRoutes`). No app-side persistence or duplicate webhook
- *    handling: the component owns subscription state.
- *  - `polar.createCheckoutSession(ctx, { productIds, userId, email, origin,
- *    successUrl })` — creates a hosted Polar checkout (action context; it
- *    performs network I/O and links the Polar customer to our userId).
- *  - `polar.createCustomerPortalSession(ctx, { userId })` — customer portal.
+ *  - The Polar component creates customers, checkouts and portal sessions.
+ *  - Plans change only in `applyPolarEvent`, which only the signature-checked
+ *    webhook route (convex/polarWebhook.ts) calls.
+ *  - Credits are granted and enforced here, not by Polar, which never blocks
+ *    use when a balance runs out (convex/credits.ts).
  *
- * Zero-config rule: when POLAR_* env vars are absent, every query returns the
- * Free plan and checkout/portal actions fail with actionable messages instead
- * of breaking the UI.
+ * Without POLAR_* env vars everyone is on the Free plan, and the checkout and
+ * portal actions return null so the UI can explain the setup.
  */
-
-const PRO_PRODUCT_KEY = "pro";
-
-/** Polar subscription statuses that grant Pro-level quotas. */
-const ACTIVE_STATUSES = new Set(["active", "trialing"]);
 
 function proProductId(): string | null {
   const productId = process.env.POLAR_PRO_PRODUCT_ID?.trim();
@@ -43,98 +35,135 @@ function isBillingConfigured(): boolean {
 }
 
 export const polar = new Polar<DataModel>(components.polar, {
-  // Used by the component's checkout/portal helpers. Must work in action
-  // contexts (no ctx.db), so it resolves via an internal query.
+  // The component calls its customer key `userId`; ours is the workspace.
   getUserInfo: async (ctx): Promise<{ userId: string; email: string }> => {
-    const user = await ctx.runQuery(internal.users.getCurrentUserInfoInternal, {});
-    return user ?? { userId: "", email: "" };
-  },
-  products: {
-    // Env var may be unset; an empty product id simply never matches a Polar
-    // subscription, so the plan falls back to Free.
-    [PRO_PRODUCT_KEY]: process.env.POLAR_PRO_PRODUCT_ID ?? "",
+    const { workspaceId, email } = await ctx.runQuery(internal.access.currentScope, {});
+    return { userId: workspaceId, email };
   },
 });
 
 /**
- * Single source of truth for the caller's plan, readable from any context
- * (queries, mutations, actions, tools). Free fallback: unconfigured Polar,
- * no subscription, non-active status, or non-Pro product.
+ * Applies one verified Polar event. Safe to repeat and to run in any order:
+ * a delivery is applied once, an event older than the stored state never
+ * overwrites it, and credits follow from the result, once per paid period.
  */
-export const getUserPlanInternal = internalQuery({
-  args: { userId: v.id("users") },
-  returns: v.union(v.literal("free"), v.literal("pro")),
-  handler: async (ctx, args) => {
-    if (!isBillingConfigured()) {
-      return "free";
+export const applyPolarEvent = internalMutation({
+  args: {
+    eventId: v.string(),
+    type: v.string(),
+    occurredAt: v.number(),
+    /** True for an order that pays for the subscription's current period. */
+    paid: v.boolean(),
+    workspaceId: v.string(),
+    customer: v.object({
+      email: v.union(v.string(), v.null()),
+      name: v.union(v.string(), v.null()),
+    }),
+    subscription: v.object({
+      polarSubscriptionId: v.string(),
+      productId: v.string(),
+      status: v.string(),
+      currentPeriodStart: v.number(),
+      currentPeriodEnd: v.union(v.number(), v.null()),
+      cancelAtPeriodEnd: v.boolean(),
+    }),
+  },
+  returns: v.union(
+    v.literal("applied"),
+    v.literal("duplicate"),
+    v.literal("unknown workspace"),
+  ),
+  handler: async (ctx, { eventId, subscription, ...event }) => {
+    const seen = await ctx.db
+      .query("billingEvents")
+      .withIndex("by_eventId", (q) => q.eq("eventId", eventId))
+      .unique();
+    if (seen) return "duplicate";
+
+    const stored = await ctx.db
+      .query("subscriptions")
+      .withIndex("by_polarSubscriptionId", (q) =>
+        q.eq("polarSubscriptionId", subscription.polarSubscriptionId),
+      )
+      .unique();
+    const customerWorkspace = ctx.db.normalizeId("workspaces", event.workspaceId);
+    const workspaceId =
+      stored?.workspaceId ??
+      (customerWorkspace && (await ctx.db.get(customerWorkspace)))?._id;
+    if (!workspaceId) {
+      console.error(
+        `[billing] Polar subscription ${subscription.polarSubscriptionId} matches no workspace; it was not bought through this app's checkout.`,
+      );
+      return "unknown workspace";
     }
-    try {
-      const subscription = await polar.getCurrentSubscription(ctx, {
-        userId: args.userId,
+    await ctx.db.insert("billingEvents", { workspaceId, eventId, type: event.type });
+
+    const paidPeriodStart = event.paid
+      ? Math.max(stored?.paidPeriodStart ?? 0, subscription.currentPeriodStart)
+      : stored?.paidPeriodStart;
+    if (!stored) {
+      await ctx.db.insert("subscriptions", {
+        workspaceId,
+        ...subscription,
+        paidPeriodStart,
+        updatedAt: event.occurredAt,
       });
-      if (!subscription || !ACTIVE_STATUSES.has(subscription.status)) {
-        return "free";
-      }
-      return subscription.productKey === PRO_PRODUCT_KEY ? "pro" : "free";
-    } catch {
-      // A half-synced component state (e.g. product not yet synced) must
-      // never wedge someone's quotas — degrade to Free.
-      return "free";
+    } else if (event.occurredAt >= stored.updatedAt) {
+      await ctx.db.patch(stored._id, {
+        ...subscription,
+        paidPeriodStart,
+        updatedAt: event.occurredAt,
+      });
+    } else {
+      await ctx.db.patch(stored._id, { paidPeriodStart });
     }
+
+    const { account, granted } = await refreshCredits(ctx, workspaceId);
+    const isFirstPeriod = stored?.paidPeriodStart === undefined;
+    if (granted > 0 && account.plan !== "free" && isFirstPeriod && event.customer.email) {
+      try {
+        await ctx.runMutation(internal.email.sendSubscriptionEmail, {
+          email: event.customer.email,
+          name: event.customer.name,
+          plan: account.plan,
+        });
+      } catch (error) {
+        console.error("[email] Subscription email failed", error);
+      }
+    }
+    return "applied";
   },
 });
 
 const subscriptionStateValidator = v.object({
-  plan: v.union(v.literal("free"), v.literal("pro")),
-  /** Polar subscription status, "free" (no subscription), or "unconfigured". */
-  status: v.string(),
-  /** False when POLAR_* env vars are missing — the app runs in free mode. */
+  plan: planValidator,
+  /** False when POLAR_* env vars are missing: checkout is unavailable. */
   configured: v.boolean(),
-  /** ISO date of the next renewal for Pro subscribers, else null. */
-  renewsAt: v.union(v.string(), v.null()),
+  /** End of the current paid-plan period (ms), else null. */
+  renewsAt: v.union(v.number(), v.null()),
   cancelAtPeriodEnd: v.boolean(),
+  /** The last renewal could not be charged; Polar is retrying it. */
+  paymentFailed: v.boolean(),
 });
 
-/** Current plan state for the signed-in user (billing page + Sigma). */
-export const getUserSubscription = query({
+/** Current plan state of the viewer's workspace (billing page). */
+export const getSubscription = query({
   args: {},
   returns: subscriptionStateValidator,
   handler: async (ctx): Promise<Infer<typeof subscriptionStateValidator>> => {
-    const userId = await requireViewer(ctx);
-    const configured = isBillingConfigured();
-
-    if (!configured) {
-      return {
-        plan: "free" as const,
-        status: "unconfigured",
-        configured: false,
-        renewsAt: null,
-        cancelAtPeriodEnd: false,
-      };
-    }
-
-    const plan: "free" | "pro" = await ctx.runQuery(internal.billing.getUserPlanInternal, {
-      userId,
-    });
-
-    let currentPeriodEnd: string | null = null;
-    let cancelAtPeriodEnd = false;
-    let status = "free";
-    if (plan === "pro") {
-      const subscription = await polar.getCurrentSubscription(ctx, { userId });
-      if (subscription) {
-        status = subscription.status;
-        currentPeriodEnd = subscription.currentPeriodEnd;
-        cancelAtPeriodEnd = subscription.cancelAtPeriodEnd;
-      }
-    }
-
+    const { workspaceId } = await requireWorkspace(ctx);
+    const live = await liveSubscription(ctx, workspaceId);
+    const pastDue = await ctx.db
+      .query("subscriptions")
+      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", workspaceId))
+      .filter((q) => q.eq(q.field("status"), "past_due"))
+      .first();
     return {
-      plan,
-      status,
-      configured: true,
-      renewsAt: plan === "pro" ? currentPeriodEnd : null,
-      cancelAtPeriodEnd,
+      plan: await workspacePlan(ctx, workspaceId),
+      configured: isBillingConfigured(),
+      renewsAt: live?.currentPeriodEnd ?? null,
+      cancelAtPeriodEnd: live?.cancelAtPeriodEnd ?? false,
+      paymentFailed: pastDue !== null,
     };
   },
 });
@@ -174,10 +203,7 @@ export const getCheckoutUrl = action({
   args: { origin: v.string() },
   returns: v.union(v.object({ url: v.string() }), v.null()),
   handler: async (ctx, args) => {
-    const user = await ctx.runQuery(internal.users.getCurrentUserInfoInternal, {});
-    if (!user) {
-      throw new ConvexError("Unauthorized");
-    }
+    const { workspaceId, email } = await ctx.runQuery(internal.access.currentScope, {});
 
     if (!isAllowedCheckoutOrigin(args.origin)) {
       throw new ConvexError(
@@ -192,8 +218,8 @@ export const getCheckoutUrl = action({
 
     const checkout = await polar.createCheckoutSession(ctx, {
       productIds: [productId],
-      userId: user.userId,
-      email: user.email,
+      userId: workspaceId,
+      email,
       origin: args.origin,
       successUrl: `${args.origin}/dashboard/billing?checkout=success`,
     });
@@ -203,23 +229,20 @@ export const getCheckoutUrl = action({
 
 /**
  * Polar customer portal URL for managing/canceling the Pro subscription.
- * Returns null when billing is unconfigured or the user has no Polar
- * customer yet (e.g. subscribed before this integration existed).
+ * Returns null when billing is unconfigured or the workspace has
+ * no Polar customer yet.
  */
 export const getPortalUrl = action({
   args: {},
   returns: v.union(v.object({ url: v.string() }), v.null()),
   handler: async (ctx) => {
-    const user = await ctx.runQuery(internal.users.getCurrentUserInfoInternal, {});
-    if (!user) {
-      throw new ConvexError("Unauthorized");
-    }
+    const { workspaceId } = await ctx.runQuery(internal.access.currentScope, {});
     if (!process.env.POLAR_ORGANIZATION_TOKEN?.trim()) {
       return null;
     }
     try {
       const { url } = await polar.createCustomerPortalSession(ctx, {
-        userId: user.userId,
+        userId: workspaceId,
       });
       return { url };
     } catch (error) {
@@ -228,19 +251,3 @@ export const getPortalUrl = action({
     }
   },
 });
-
-/** Resolve the signed-in app user (better-auth identity → users row). */
-async function requireViewer(ctx: unknown): Promise<GenericId<"users">> {
-  const authUser = await authComponent.safeGetAuthUser(ctx as any);
-  if (!authUser) {
-    throw new ConvexError("Unauthorized");
-  }
-  const user = await (ctx as { db: any }).db
-    .query("users")
-    .withIndex("by_email", (q: any) => q.eq("email", authUser.email))
-    .first();
-  if (!user) {
-    throw new ConvexError("Unauthorized");
-  }
-  return user._id as GenericId<"users">;
-}

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { planFeatures, subscriptionPlans, type Plan } from "@/config/subscription";
 import { Reveal } from "@/components/shared/reveal";
 import {
   Card,
@@ -11,6 +12,21 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
+const { free, pro } = subscriptionPlans;
+
+function PlanFeatures({ plan, extra }: { plan: Plan; extra: string }) {
+  return (
+    <ul className="mt-8 space-y-4">
+      {[...planFeatures(plan), extra].map((feature) => (
+        <li key={feature} className="flex items-center">
+          <Check className="mr-2 h-4 w-4 text-primary" />
+          <span className="text-muted-foreground">{feature}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function PricingSection() {
   return (
     <section id="pricing" className="container py-24 sm:py-32">
@@ -19,7 +35,7 @@ export function PricingSection() {
           Simple, transparent pricing
         </h2>
         <p className="max-w-[700px] text-muted-foreground md:text-xl/relaxed lg:text-base/relaxed xl:text-xl/relaxed">
-          Two fixed tiers. Usage is metered for display — never billed.
+          Credits every month. When they run out, runs stop — no surprise bills.
         </p>
       </Reveal>
 
@@ -33,39 +49,12 @@ export function PricingSection() {
           </CardHeader>
           <CardContent className="flex-1">
             <div className="text-3xl font-bold">
-              $0
+              ${free.price}
               <span className="text-sm font-normal text-muted-foreground">
                 /month
               </span>
             </div>
-            <ul className="mt-8 space-y-4">
-              <li className="flex items-center">
-                <Check className="mr-2 h-4 w-4 text-primary" />
-                <span className="text-muted-foreground">10 runs per day</span>
-              </li>
-              <li className="flex items-center">
-                <Check className="mr-2 h-4 w-4 text-primary" />
-                <span className="text-muted-foreground">
-                  20 Sigma messages per hour
-                </span>
-              </li>
-              <li className="flex items-center">
-                <Check className="mr-2 h-4 w-4 text-primary" />
-                <span className="text-muted-foreground">
-                  GitHub + email OTP auth
-                </span>
-              </li>
-              <li className="flex items-center">
-                <Check className="mr-2 h-4 w-4 text-primary" />
-                <span className="text-muted-foreground">
-                  Runs run in mock mode — no AI keys needed
-                </span>
-              </li>
-              <li className="flex items-center">
-                <Check className="mr-2 h-4 w-4 text-primary" />
-                <span className="text-muted-foreground">Community support</span>
-              </li>
-            </ul>
+            <PlanFeatures plan={free} extra="Runs work in mock mode — no AI keys needed" />
           </CardContent>
           <CardFooter>
             <Button className="w-full" variant="outline" asChild>
@@ -84,37 +73,12 @@ export function PricingSection() {
           </CardHeader>
           <CardContent className="flex-1">
             <div className="text-3xl font-bold">
-              $29
+              ${pro.price}
               <span className="text-sm font-normal text-muted-foreground">
                 /month
               </span>
             </div>
-            <ul className="mt-8 space-y-4">
-              <li className="flex items-center">
-                <Check className="mr-2 h-4 w-4 text-primary" />
-                <span className="font-medium text-muted-foreground">
-                  Unlimited runs
-                </span>
-              </li>
-              <li className="flex items-center">
-                <Check className="mr-2 h-4 w-4 text-primary" />
-                <span className="text-muted-foreground">
-                  200 Sigma messages per hour
-                </span>
-              </li>
-              <li className="flex items-center">
-                <Check className="mr-2 h-4 w-4 text-primary" />
-                <span className="text-muted-foreground">
-                  Token + cost metering on every run
-                </span>
-              </li>
-              <li className="flex items-center">
-                <Check className="mr-2 h-4 w-4 text-primary" />
-                <span className="text-muted-foreground">
-                  Priority email support
-                </span>
-              </li>
-            </ul>
+            <PlanFeatures plan={pro} extra="Token + cost metering on every run" />
           </CardContent>
           <CardFooter>
             <Button className="w-full" asChild>

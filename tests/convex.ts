@@ -5,7 +5,10 @@ import rateLimiter from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
 
 import { api, components } from "../convex/_generated/api";
+import type { Id } from "../convex/_generated/dataModel";
+import { chargeCredits, refreshCredits } from "../convex/credits";
 import schema from "../convex/schema";
+import { createPersonalWorkspace } from "../convex/workspaces";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");
 
@@ -20,7 +23,7 @@ export function setup() {
 
 /**
  * A signed-in user: better-auth user and session rows plus the app `users`
- * row, so functions resolve the viewer exactly as they do in production.
+ * row and personal workspace, so functions resolve the viewer exactly as they do in production.
  */
 export async function signIn(t: ReturnType<typeof setup>, name: string) {
   const email = `${name}@example.com`;
@@ -44,13 +47,60 @@ export async function signIn(t: ReturnType<typeof setup>, name: string) {
       },
     },
   });
-  const userId = await t.run((ctx) =>
-    ctx.db.insert("users", { name, email, emailVerified: true, ...row }),
-  );
+  const { userId, workspaceId } = await t.run(async (ctx) => {
+    const userId = await ctx.db.insert("users", {
+      name,
+      email,
+      emailVerified: true,
+      ...row,
+    });
+    return {
+      userId,
+      workspaceId: await createPersonalWorkspace(ctx, { userId, name }),
+    };
+  });
   const as = t.withIdentity({ subject: authUser._id, sessionId: session._id });
   // Fails loudly here if the fake session stops matching what auth expects.
   if ((await as.query(api.auth.getCurrentUserId, {})) !== userId) {
     throw new Error("Test sign-in did not resolve to the user");
   }
-  return { userId, as };
+  return { userId, workspaceId, as };
 }
+
+/** A workspace's balance, after checking that its ledger adds up to it. */
+export async function balance(
+  t: ReturnType<typeof setup>,
+  workspaceId: Id<"workspaces">,
+) {
+  const { account, entries } = await t.run(async (ctx) => ({
+    account: await ctx.db
+      .query("creditAccounts")
+      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", workspaceId))
+      .unique(),
+    entries: await ctx.db
+      .query("creditLedger")
+      .withIndex("by_workspaceId", (q) => q.eq("workspaceId", workspaceId))
+      .collect(),
+  }));
+  const sum = entries.reduce((total, entry) => total + entry.amount, 0);
+  if (account?.balance !== sum || entries.at(-1)?.balanceAfter !== sum) {
+    throw new Error(`Balance ${account?.balance}, but the ledger says ${sum}`);
+  }
+  return sum;
+}
+
+/** Leaves a workspace with `left` credits, through the ledger. */
+export const spendAll = (
+  t: ReturnType<typeof setup>,
+  workspaceId: Id<"workspaces">,
+  left = 0,
+) =>
+  t.run(async (ctx) => {
+    const { account } = await refreshCredits(ctx, workspaceId);
+    await chargeCredits(ctx, {
+      workspaceId,
+      amount: account.balance - left,
+      key: `spend-all:${Math.random()}`,
+      description: "Spent by a test",
+    });
+  });

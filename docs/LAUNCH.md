@@ -18,7 +18,7 @@ Then configure Convex-side env (Dashboard → Settings → Environment Variables
 `VERCEL_AI_GATEWAY_API_KEY` (or `OPENAI_API_KEY`/`ANTHROPIC_API_KEY`), `GITHUB_CLIENT_ID/SECRET`,
 `BETTER_AUTH_SECRET`, `POLAR_ORGANIZATION_TOKEN`, `POLAR_PRO_PRODUCT_ID`, `POLAR_WEBHOOK_SECRET`, `RESEND_API_KEY`, `RESEND_FROM`.
 
-Polar webhook → `https://<deployment>.convex.site/polar/events` (`subscription.*`, `product.*`).
+Polar webhook → `https://<deployment>.convex.site/polar/events` (all `subscription.*`, `order.paid`).
 
 ## E2E verification checklist (run after `npx convex dev` + `pnpm dev`)
 
@@ -29,7 +29,7 @@ Polar webhook → `https://<deployment>.convex.site/polar/events` (`subscription
 - [ ] Sigma chat: streaming reply; `listRuns` renders in-chat table; `createRun` → approval card → **Approve** creates the run; **Deny** has zero data side-effects (verify runs count unchanged)
 - [ ] Rate limit: 21st Sigma message in an hour (free) shows friendly limit error
 - [ ] Billing page: unconfigured setup card OR checkout redirect + portal with Polar env
-- [ ] Pro upgrade lifts runs/day + Sigma hourly limits
+- [ ] Pro upgrade grants its credits and lifts the Sigma hourly limit
 - [ ] Settings: rename persists; avatar uploads; "What Sigma knows" lists + deletes memories
 - [ ] ⌘K → "Ask Sigma" routes to chat with query prefilled
 - [ ] `/privacy`, `/terms` render; no dead links anywhere

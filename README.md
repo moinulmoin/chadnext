@@ -12,7 +12,7 @@ Every AI app has to build the same two loops. ChadNext ships both, wired end-to-
 
 | Loop | What you get |
 |---|---|
-| **The AI Job Loop** (product side) | The `Runs` demo entity: submit an instruction → `queued → running → succeeded` with live status, a markdown **artifact** you keep, token/cost metering, retry, and a free-tier daily limit that fires your upgrade CTA at the moment of value. The run loop works with **zero AI keys** (deterministic mock mode). |
+| **The AI Job Loop** (product side) | The `Runs` demo entity: submit an instruction → `queued → running → succeeded` with live status, a markdown **artifact** you keep, token/cost metering, retry, and credits that stop at the limit and point to the upgrade. The run loop works with **zero AI keys** (deterministic mock mode). |
 | **The Approved-Action Loop** (agent side) | **Sigma**, the in-app assistant: 7 tools over your real data. Reads answer with live UI rendered in chat. Writes hit the **Confirm Gate** — server-enforced approval records; a denied action has zero data side-effects. Memory with a "What Sigma knows" transparency panel. |
 
 **The repo is set up for coding agents:** one command starts it, `pnpm check` proves a change, and `AGENTS.md` is the canonical guide your Cursor / Claude Code / Codex agent reads to extend the template safely — swap the demo noun for your entity (`Invoice`, `Client`, anything), add a Sigma tool, gate a feature behind Pro. The recipes are written and grounded in this codebase.
@@ -23,7 +23,8 @@ Every AI app has to build the same two loops. ChadNext ships both, wired end-to-
 - **Convex** — reactive backend: schema, file storage, crons, rate limiting
 - **Sigma** — `@convex-dev/agent` on **AI SDK v7** via the **Vercel AI Gateway** (one key → any model; or OpenAI/Anthropic direct)
 - **Auth** — better-auth: GitHub OAuth + Email OTP
-- **Billing** — Polar.sh fixed tiers (Free / Pro $29) as merchant of record (VAT handled), checkout + portal + webhooks, plan-gated quotas
+- **Workspaces** — every record belongs to one; access is checked through membership
+- **Billing** — Polar.sh plans (Free / Pro $29) with monthly credits and a hard limit, checkout + portal + signed webhooks; Polar is merchant of record (VAT handled)
 - **Email** — Resend: OTP, welcome, subscription confirmation (from Convex)
 - **Analytics** — PostHog: product analytics + error tracking + AI observability, gracefully optional
 - **Data layer** — TanStack Query via the official `@convex-dev/react-query` adapter
@@ -67,7 +68,7 @@ Put them in `.env.local` (see `example.env`) and restart `pnpm dev`, which copie
 | `VERCEL_AI_GATEWAY_API_KEY` (or `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) | Real model responses |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub sign-in |
 | `RESEND_API_KEY` | Sign-in codes and other mail sent by email |
-| `POLAR_ORGANIZATION_TOKEN`, `POLAR_PRO_PRODUCT_ID`, `POLAR_WEBHOOK_SECRET` | Checkout, portal, plan-gated quotas |
+| `POLAR_ORGANIZATION_TOKEN`, `POLAR_PRO_PRODUCT_ID`, `POLAR_WEBHOOK_SECRET` | Checkout, portal, paid plans |
 | `NEXT_PUBLIC_POSTHOG_KEY` | Analytics and error tracking |
 
 Sign-in codes are printed only by a local deployment. Anywhere else, email sign-in needs `RESEND_API_KEY`; without it the login page says email is not configured and no code is logged.
@@ -87,7 +88,7 @@ Full docs are at the `/docs` route.
 
 1. Run `pnpm dev` and sign in.
 2. Open your AI coding agent and say: *"Replace the Runs entity with `Invoice` — follow AGENTS.md."*
-3. The agent follows the **Swap the Noun** recipe: schema → Convex functions (with ownership checks) → quota → UI → Sigma tools.
+3. The agent follows the **Swap the Noun** recipe: schema → Convex functions (with membership checks) → credits → UI → Sigma tools.
 4. Run `pnpm check`, then deploy.
 
 ## Deploy
@@ -96,7 +97,7 @@ Full docs are at the `/docs` route.
 
 The button deploys the Next.js app only. Then push your Convex production deployment (`npx convex deploy`) and set the auth, email, AI and Polar vars on it with `npx convex env set --prod` — see the docs (this template is not one-click-with-auth; login needs the Convex-side vars too).
 
-> Polar webhook: point it at `<your-deployment>.convex.site/polar/events` with `subscription.*` + `product.*` events.
+> Polar webhook: point it at `<your-deployment>.convex.site/polar/events` with all `subscription.*` events + `order.paid`.
 
 ## Contributing 🤝
 

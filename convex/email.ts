@@ -1,8 +1,10 @@
 import { Resend } from "@convex-dev/resend";
 import { v } from "convex/values";
 
+import { subscriptionPlans } from "../src/config/subscription";
 import { components } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
+import { planValidator } from "./credits";
 import { emailDelivery } from "./signIn";
 
 /**
@@ -122,7 +124,11 @@ function welcomeEmailHtml(name: string | null): string {
   );
 }
 
-function subscriptionEmailHtml(planName: string, name: string | null): string {
+function subscriptionEmailHtml(
+  planName: string,
+  credits: number,
+  name: string | null,
+): string {
   const greeting = name ? `Hi ${name},` : "Hi,";
   return page(
     p(titleStyle(28), `You've been upgraded to ${planName}!`) +
@@ -133,7 +139,7 @@ function subscriptionEmailHtml(planName: string, name: string | null): string {
       p(HEADING_STYLE, `Your new ${planName} benefits:`) +
       p(
         FEATURE_TEXT_STYLE,
-        "<strong>🚀 Unlimited Access:</strong> No more limits on your runs and usage.",
+        `<strong>🚀 More Credits:</strong> ${credits.toLocaleString("en-US")} credits every month.`,
       ) +
       p(
         FEATURE_TEXT_STYLE,
@@ -222,16 +228,14 @@ export const sendWelcomeEmail = internalMutation({
 
 /** Subscription active email — triggered from the Polar webhook handler. */
 export const sendSubscriptionEmail = internalMutation({
-  args: { userId: v.id("users"), email: v.string() },
+  args: {
+    email: v.string(),
+    name: v.union(v.string(), v.null()),
+    plan: planValidator,
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const user = await ctx.db.get(args.userId);
-    if (!user) {
-      console.debug(
-        `[email] No users row for ${args.userId} — skipping subscription email`,
-      );
-      return null;
-    }
+    const plan = subscriptionPlans[args.plan];
     if (!emailEnabled()) {
       console.debug(
         `[email] RESEND_API_KEY not set — skipping subscription email to ${args.email}`,
@@ -241,9 +245,9 @@ export const sendSubscriptionEmail = internalMutation({
     await resend.sendEmail(ctx, {
       from: emailFrom(),
       to: args.email,
-      subject: `You've been upgraded to Pro!`,
-      text: `Your ${APP_NAME} account has been upgraded to the Pro plan.`,
-      html: subscriptionEmailHtml("Pro", user.name || null),
+      subject: `You've been upgraded to ${plan.name}!`,
+      text: `Your ${APP_NAME} account has been upgraded to the ${plan.name} plan.`,
+      html: subscriptionEmailHtml(plan.name, plan.credits, args.name),
     });
     return null;
   },

@@ -63,7 +63,7 @@ export function DashboardShell({
         </SidebarContent>
         <SidebarSeparator />
         <SidebarFooter className="p-3 text-xs text-muted-foreground">
-          Runs usage renews daily
+          Free credits renew monthly
         </SidebarFooter>
         <SidebarRail />
       </Sidebar>

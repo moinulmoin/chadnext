@@ -94,7 +94,7 @@ export function FeaturesSection() {
           <FeatureCard
             icon={Zap}
             title="The Runs loop"
-            description="Submit an instruction, get a kept artifact. Each run streams queued → running → succeeded, metered in tokens and cents. Free: 10 runs/day. Pro: unlimited."
+            description="Submit an instruction, get a kept artifact. Each run streams queued → running → succeeded, metered in tokens and cents. Each run uses credits, and a failed one gives them back."
           />
         </Reveal>
 
@@ -112,7 +112,7 @@ export function FeaturesSection() {
           <FeatureCard
             icon={CreditCard}
             title="Auth + billing, done"
-            description="better-auth with GitHub and email OTP. Polar as merchant of record — VAT and sales tax handled. Fixed Free/Pro tiers, enforced server-side."
+            description="better-auth with GitHub and email OTP. Polar as merchant of record — VAT and sales tax handled. Plans with monthly credits and a hard limit, enforced server-side."
           />
         </Reveal>
 
@@ -121,7 +121,7 @@ export function FeaturesSection() {
           <FeatureCard
             icon={Database}
             title="Reactive Convex backend"
-            description="Typed queries with per-user ownership checks on every record. Status changes stream to the UI live — no polling, nothing to babysit."
+            description="Typed queries with workspace membership checks on every record. Status changes stream to the UI live — no polling, nothing to babysit."
           />
         </Reveal>
 

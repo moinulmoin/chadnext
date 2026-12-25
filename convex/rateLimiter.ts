@@ -1,16 +1,19 @@
-/* eslint-disable @typescript-eslint/no-explicit-any
-   -- loose ctx/any types until `npx convex dev` generates the real
-   codegen; mirrors the established pattern across convex/. */
-
 import { HOUR, RateLimiter } from "@convex-dev/rate-limiter";
-import { ConvexError, type GenericId, v } from "convex/values";
+import { v } from "convex/values";
 
-import { components, internal } from "./_generated/api";
+import { subscriptionPlans, type PlanId } from "../src/config/subscription";
+import { components } from "./_generated/api";
 import { query } from "./_generated/server";
-import { authComponent } from "./auth";
+import { requireWorkspace } from "./access";
+import { workspacePlan } from "./credits";
+
+export const SIGMA_CHAT_LIMITS = {
+  free: subscriptionPlans.free.sigmaMessagesPerHour,
+  pro: subscriptionPlans.pro.sigmaMessagesPerHour,
+} as const;
 
 export const limiter = new RateLimiter(components.rateLimiter, {
-  // Run creation abuse guard, independent of the plan quota (runs.ts).
+  // Run creation abuse guard, independent of credits (credits.ts).
   runCreation: {
     kind: "token bucket",
     rate: 30,
@@ -19,31 +22,25 @@ export const limiter = new RateLimiter(components.rateLimiter, {
   },
   // Sigma assistant messages, branched by plan at send time (the rate
   // limiter's TS types don't allow per-call config overrides for named
-  // limits, so each plan gets its own named bucket):
-  // Free: 20/hour, Pro: 200/hour.
+  // limits, so each plan gets its own named bucket).
   sigmaChatFree: {
     kind: "token bucket",
-    rate: 20,
+    rate: SIGMA_CHAT_LIMITS.free,
     period: HOUR,
-    capacity: 20,
+    capacity: SIGMA_CHAT_LIMITS.free,
   },
   sigmaChatPro: {
     kind: "token bucket",
-    rate: 200,
+    rate: SIGMA_CHAT_LIMITS.pro,
     period: HOUR,
-    capacity: 200,
+    capacity: SIGMA_CHAT_LIMITS.pro,
   },
 });
-
-export const SIGMA_CHAT_LIMITS = {
-  free: 20,
-  pro: 200,
-} as const;
 
 export const SIGMA_CHAT_WINDOW_MS = HOUR;
 
 /** The named rate-limit bucket for the caller's plan. */
-export function sigmaChatLimitName(plan: "free" | "pro") {
+export function sigmaChatLimitName(plan: PlanId) {
   return plan === "pro" ? "sigmaChatPro" : "sigmaChatFree";
 }
 
@@ -58,11 +55,8 @@ export const getSigmaChatUsage = query({
     limit: v.number(),
   }),
   handler: async (ctx): Promise<{ used: number; limit: number }> => {
-    const userId = await requireViewer(ctx);
-    const plan: "free" | "pro" = await ctx.runQuery(
-      internal.billing.getUserPlanInternal,
-      { userId },
-    );
+    const { workspaceId, userId } = await requireWorkspace(ctx);
+    const plan = await workspacePlan(ctx, workspaceId);
     const limit = SIGMA_CHAT_LIMITS[plan];
     const status = await limiter.getValue(
       ctx,
@@ -77,19 +71,3 @@ export const getSigmaChatUsage = query({
     };
   },
 });
-
-/** Resolve the signed-in app user (better-auth identity → users row). */
-async function requireViewer(ctx: unknown): Promise<GenericId<"users">> {
-  const authUser = await authComponent.safeGetAuthUser(ctx as any);
-  if (!authUser) {
-    throw new ConvexError("Unauthorized");
-  }
-  const user = await (ctx as { db: any }).db
-    .query("users")
-    .withIndex("by_email", (q: any) => q.eq("email", authUser.email))
-    .first();
-  if (!user) {
-    throw new ConvexError("Unauthorized");
-  }
-  return user._id as GenericId<"users">;
-}
