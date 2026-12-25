@@ -270,7 +270,7 @@ describe("coming back from a service", () => {
     await w.comeBack(back);
     expect(await w.card()).toMatchObject({
       status: "failed",
-      problem: "Acme was not given permission.",
+      problem: "Access to Acme was not allowed.",
     });
   });
 

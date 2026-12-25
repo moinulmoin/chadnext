@@ -49,7 +49,7 @@ export default function ActivityPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Activity</h1>
         <p className="text-sm text-muted-foreground">
-          Who created, retried or deleted something in this workspace, and every
+          Who did what in this workspace, and every
           attempt that was denied or refused.
         </p>
       </div>

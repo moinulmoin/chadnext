@@ -228,7 +228,7 @@ export const finishConnecting = action({
     try {
       const service = requireService(key);
       if (!code) {
-        throw new ServiceError(`${service.name} was not given permission.`);
+        throw new ServiceError(`Access to ${service.name} was not allowed.`);
       }
       const held = await unseal<{
         client: OAuthClientInformation;
