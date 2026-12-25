@@ -58,15 +58,16 @@ if (polarWebhookSecretIsValid()) {
     },
   });
 } else {
-  console.error(
-    "[billing] POLAR_WEBHOOK_SECRET is missing or still set to the example placeholder — " +
-      "the /polar/events route is disabled and returns 403 for all traffic. " +
-      "Set a real signing secret from the Polar dashboard to enable billing webhooks.",
-  );
+  // Logged when a webhook arrives, not at module load: Convex loads this file
+  // for every HTTP request, including each auth call.
   http.route({
     path: "/polar/events",
     method: "POST",
     handler: httpActionGeneric(async () => {
+      console.error(
+        "[billing] Refused a Polar webhook: POLAR_WEBHOOK_SECRET is missing or still " +
+          "set to the example placeholder. Set the signing secret from the Polar dashboard.",
+      );
       return new Response(
         JSON.stringify({
           error: "Polar webhook is not configured (missing signing secret).",
