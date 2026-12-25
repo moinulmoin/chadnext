@@ -10,7 +10,7 @@
 The backend has never been pushed to a live Convex deployment (codegen stubs are local). Run:
 
 ```bash
-npx convex dev        # interactive: login/confirm deployment; pushes schema + functions; regenerates _generated/
+npx convex dev --configure   # pick the cloud project; pushes schema + functions; regenerates _generated/
 pnpm build            # re-verify against REAL generated types (strict — may surface typing fixes)
 ```
 

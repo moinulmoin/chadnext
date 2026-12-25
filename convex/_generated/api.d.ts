@@ -19,6 +19,7 @@ import type * as rateLimiter from "../rateLimiter.js";
 import type * as runs from "../runs.js";
 import type * as seed from "../seed.js";
 import type * as sigma from "../sigma.js";
+import type * as signIn from "../signIn.js";
 import type * as users from "../users.js";
 
 import type {
@@ -39,6 +40,7 @@ declare const fullApi: ApiFromModules<{
   runs: typeof runs;
   seed: typeof seed;
   sigma: typeof sigma;
+  signIn: typeof signIn;
   users: typeof users;
 }>;
 
