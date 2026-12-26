@@ -143,6 +143,7 @@ test("internal functions refuse a workspace the user is not in", async () => {
   expect(await balance(t, alice.workspaceId)).toBe(freePlan.credits - 1);
 });
 
+// sigma: start
 test("Sigma's threads, approvals and memories need membership too", async () => {
   const { t, alice, bob } = await twoWorkspaces();
   const threadId = await alice.as.mutation(api.sigma.createThread, {});
@@ -172,3 +173,4 @@ test("Sigma's threads, approvals and memories need membership too", async () => 
     alice.as.query(api.sigma.listPendingApprovals, { threadId }),
   ).rejects.toThrow("Thread not found");
 });
+// sigma: end

@@ -52,7 +52,15 @@ export const env = createEnv({
       .string()
       .default("https://us.i.posthog.com"),
   },
+  shared: {
+    // Setup notes for the builder are only shown in development.
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("production"),
+  },
   runtimeEnv: {
+    NODE_ENV: process.env.NODE_ENV,
+
     BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET,
     GITHUB_CLIENT_ID: process.env.GITHUB_CLIENT_ID,
     GITHUB_CLIENT_SECRET: process.env.GITHUB_CLIENT_SECRET,

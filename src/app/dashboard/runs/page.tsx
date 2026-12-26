@@ -1,369 +1,151 @@
 "use client";
 
-import { Component, useMemo, useState, type ReactNode } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useAction, useMutation, usePaginatedQuery } from "convex/react";
+import { useMutation, usePaginatedQuery } from "convex/react";
 import { useQuery } from "@tanstack/react-query";
 import { convexQuery } from "@convex-dev/react-query";
-import { ArrowDown, Loader2, Play, Zap } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "../../../../convex/_generated/api";
-import type { Id } from "../../../../convex/_generated/dataModel";
+import type { Doc } from "../../../../convex/_generated/dataModel";
+import { NewRunDialog } from "@/components/dashboard/new-run-dialog";
 import { OutOfCredits } from "@/components/dashboard/out-of-credits";
+import { EmptyTile, LoadingTile, Page, Tile } from "@/components/shared/page";
 import { RunStatusBadge } from "@/components/shared/run-status-badge";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
-import { doneId, errorMessage, isOutOfCredits, timeAgo } from "@/lib/utils";
+import { errorMessage, runTitle, timeAgo } from "@/lib/utils";
 
-const MAX_INSTRUCTION_LENGTH = 2000;
-const RUNS_PAGE_SIZE = 100;
+const RUNS_PAGE_SIZE = 50;
 
-/**
- * Convex `usePaginatedQuery` throws query errors during render (no isError
- * field), so the page wraps itself in a boundary to keep the inline error
- * card instead of crashing the route.
- */
-class RunsErrorBoundary extends Component<
-  { children: ReactNode },
-  { error: Error | null }
-> {
-  state = { error: null as Error | null };
+const isToday = (time: number) =>
+  new Date(time).toDateString() === new Date().toDateString();
 
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-
-  render() {
-    if (this.state.error) {
-      return (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-destructive">
-            Failed to load runs. Please try again.
-          </CardContent>
-        </Card>
-      );
-    }
-    return this.props.children;
-  }
+function RunList({ title, runs }: { title: string; runs: Doc<"runs">[] }) {
+  if (runs.length === 0) return null;
+  return (
+    <Tile className="p-2 sm:p-3">
+      <h2 className="px-3 pt-2 pb-1 text-lg font-semibold">{title}</h2>
+      <ul>
+        {runs.map((run) => (
+          <li key={run._id}>
+            <Link
+              href={`/dashboard/runs/${run._id}`}
+              className="flex w-full items-center gap-4 rounded-xl px-3 py-3 hover:bg-accent/60"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="line-clamp-2 font-medium wrap-anywhere">
+                  {runTitle(run.instruction, 120)}
+                </span>
+                <span className="text-[13px] text-muted-foreground">
+                  {timeAgo(run.createdAt)}
+                </span>
+              </span>
+              <RunStatusBadge status={run.status} />
+              <ChevronRight className="hidden size-4 text-muted-foreground sm:block" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Tile>
+  );
 }
 
-function RunsTable() {
-  const router = useRouter();
-
-  // Real cursor pagination: "Load more" below fetches the next page.
-  const runsQuery = usePaginatedQuery(api.runs.list, {}, {
-    initialNumItems: RUNS_PAGE_SIZE,
-  });
+export default function RunsPage() {
+  const {
+    results: runs,
+    status,
+    loadMore,
+  } = usePaginatedQuery(
+    api.runs.list,
+    {},
+    { initialNumItems: RUNS_PAGE_SIZE },
+  );
   const { data: credits } = useQuery(convexQuery(api.credits.getCredits, {}));
-
-  const createRun = useMutation(api.runs.createRun);
-  const processRun = useAction(api.runs.processRun);
+  const { data: stats } = useQuery(convexQuery(api.runs.getStats, {}));
   const seedDemoRuns = useMutation(api.seed.seedDemoRuns);
-
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [instruction, setInstruction] = useState("");
-  const [createError, setCreateError] = useState<{
-    message: string;
-    outOfCredits: boolean;
-  } | null>(null);
-  // Kept until the form resets, so submitting twice still creates one run.
-  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
 
-  const runs = runsQuery.results;
-
-  const instructionLength = useMemo(() => instruction.trim().length, [instruction]);
-
-  const resetCreateForm = () => {
-    setInstruction("");
-    setCreateError(null);
-    setRequestId(crypto.randomUUID());
-  };
-
-  const handleCreate = async (event: { preventDefault: () => void }) => {
-    event.preventDefault();
-
-    if (!instruction.trim()) {
-      setCreateError({
-        message: "Instruction is required.",
-        outOfCredits: false,
-      });
-      return;
-    }
-
-    setIsSubmitting(true);
-    setCreateError(null);
-
-    try {
-      const runId = doneId(
-        await createRun({ instruction, requestId }),
-      ) as Id<"runs">;
-
-      toast.success("Run queued");
-      resetCreateForm();
-      setDialogOpen(false);
-
-      // Fire-and-forget processing; the reactive subscription picks up the
-      // queued → running → succeeded/failed transitions. (The server also
-      // schedules processing as a safety net — the queued→running claim
-      // makes double dispatch harmless.)
-      processRun({ runId }).catch((error) => {
-        const message =
-          error instanceof Error ? error.message : "Failed to start processing.";
-        toast.error("Run processing failed", { description: message });
-      });
-    } catch (error) {
-      setCreateError({
-        message: errorMessage(error, "Failed to create run."),
-        outOfCredits: isOutOfCredits(error),
-      });
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleSeedDemoData = async () => {
+  const handleSeed = async () => {
     setIsSeeding(true);
     try {
-      const { inserted } = await seedDemoRuns({});
-      toast.success(
-        inserted > 0
-          ? `Loaded ${inserted} demo runs`
-          : "You already have runs — demo data skipped",
-      );
+      await seedDemoRuns({});
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Failed to load demo data.";
-      toast.error("Couldn't load demo data", { description: message });
+      toast.error(errorMessage(error, "The examples could not be loaded."));
     } finally {
       setIsSeeding(false);
     }
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Runs</h1>
-          <p className="text-sm text-muted-foreground">
-            Submit an instruction and watch the AI job loop process it.
-          </p>
-        </div>
-
-        <Dialog
-          open={dialogOpen}
-          onOpenChange={(open) => {
-            setDialogOpen(open);
-            if (!open) {
-              resetCreateForm();
-            }
-          }}
-        >
-          <DialogTrigger asChild>
-            <Button>
-              <Play className="mr-2 h-4 w-4" />
-              New Run
+    <Page
+      title="Runs"
+      description={
+        stats && stats.totalRuns > 0
+          ? `Everything made for you, saved. ${stats.totalRuns.toLocaleString("en-US")} in all, ${stats.runsToday.toLocaleString("en-US")} today.`
+          : null
+      }
+      actions={
+        runs.length > 0 ? (
+          <NewRunDialog>
+            <Button size="lg">
+              <Plus />
+              New run
             </Button>
-          </DialogTrigger>
-
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>New Run</DialogTitle>
-              <DialogDescription>
-                Describe what the run should produce.{" "}
-                {credits
-                  ? `Costs ${credits.runCost} credit${credits.runCost === 1 ? "" : "s"}, given back if the run fails.`
-                  : null}
-              </DialogDescription>
-            </DialogHeader>
-
-            <form className="space-y-4" onSubmit={handleCreate}>
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="run-instruction">Instruction</Label>
-                  <span className="text-xs text-muted-foreground">
-                    {instructionLength}/{MAX_INSTRUCTION_LENGTH}
-                  </span>
-                </div>
-                <Textarea
-                  id="run-instruction"
-                  placeholder="e.g. Write a launch announcement for our new AI feature"
-                  rows={5}
-                  maxLength={MAX_INSTRUCTION_LENGTH}
-                  value={instruction}
-                  onChange={(e) => setInstruction(e.target.value)}
-                />
-              </div>
-
-              {createError?.outOfCredits ? (
-                <OutOfCredits message={createError.message} />
-              ) : createError ? (
-                <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                  {createError.message}
-                </div>
-              ) : null}
-
-              <DialogFooter>
-                <Button type="submit" disabled={isSubmitting}>
-                  {isSubmitting ? "Queuing..." : "Start Run"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-      </div>
-
+          </NewRunDialog>
+        ) : null
+      }
+    >
       {credits?.outOfCredits ? (
         <OutOfCredits message={credits.outOfCredits} />
-      ) : (
-        <Card>
-          <CardContent className="flex items-center justify-between gap-3 py-4">
-            <p className="text-sm text-muted-foreground">Credits left</p>
-            <Badge variant="secondary" className="tabular-nums">
-              {credits
-                ? `${credits.balance.toLocaleString("en-US")} of ${credits.allowance.toLocaleString("en-US")}`
-                : "…"}
-            </Badge>
-          </CardContent>
-        </Card>
-      )}
-
-      {runsQuery.status === "LoadingFirstPage" ? (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            Loading runs...
-          </CardContent>
-        </Card>
+      ) : null}
+      {status === "LoadingFirstPage" ? (
+        <LoadingTile label="Loading runs" />
       ) : runs.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
-            <Zap className="h-5 w-5 text-muted-foreground" />
-            <div>
-              <p className="font-medium">No runs yet</p>
-              <p className="text-sm text-muted-foreground">
-                Start your first run to see the AI job loop in action.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button size="sm" onClick={() => setDialogOpen(true)}>
-                <Play className="mr-2 h-4 w-4" />
-                New Run
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={isSeeding}
-                onClick={handleSeedDemoData}
-              >
-                {isSeeding ? "Loading..." : "Load demo data"}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+        <EmptyTile title="Nothing made yet">
+          <p>
+            A run writes one thing, such as an email or a summary, and saves it
+            here.
+            {credits
+              ? ` Each uses ${credits.runCost} credit${credits.runCost === 1 ? "" : "s"}.`
+              : null}
+          </p>
+          <div className="mt-5 flex flex-wrap gap-2 text-foreground">
+            <NewRunDialog>
+              <Button size="lg">Start your first run</Button>
+            </NewRunDialog>
+            <Button
+              size="lg"
+              variant="ghost"
+              disabled={isSeeding}
+              onClick={handleSeed}
+            >
+              {isSeeding ? "Loading…" : "Show me examples"}
+            </Button>
+          </div>
+        </EmptyTile>
       ) : (
-        <Card>
-          <CardContent className="px-0 pb-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="px-4">Instruction</TableHead>
-                  <TableHead className="px-4">Status</TableHead>
-                  <TableHead className="px-4">Tokens</TableHead>
-                  <TableHead className="px-4">Created</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {runs.map((run) => (
-                  <TableRow
-                    key={run._id}
-                    className="cursor-pointer"
-                    onClick={() => router.push(`/dashboard/runs/${run._id}`)}
-                  >
-                    <TableCell className="px-4">
-                      <span className="block max-w-md truncate">{run.instruction}</span>
-                    </TableCell>
-                    <TableCell className="px-4">
-                      <RunStatusBadge status={run.status} />
-                    </TableCell>
-                    <TableCell className="px-4">
-                      <span className="tabular-nums">
-                        {run.tokensUsed.toLocaleString()}
-                      </span>
-                    </TableCell>
-                    <TableCell className="px-4">
-                      <span className="text-muted-foreground">
-                        {timeAgo(run.createdAt)}
-                      </span>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-
-            <div className="flex items-center justify-between border-t px-4 py-3">
-              <p className="text-xs text-muted-foreground">
-                Showing {runs.length} run{runs.length === 1 ? "" : "s"}
-              </p>
-              {runsQuery.status === "CanLoadMore" ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => runsQuery.loadMore(RUNS_PAGE_SIZE)}
-                >
-                  Load more
-                  <ArrowDown className="ml-2 h-4 w-4" />
-                </Button>
-              ) : null}
-              {runsQuery.status === "LoadingMore" ? (
-                <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Loading...
-                </span>
-              ) : null}
-            </div>
-          </CardContent>
-        </Card>
+        <>
+          <RunList
+            title="Today"
+            runs={runs.filter((run) => isToday(run.createdAt))}
+          />
+          <RunList
+            title="Earlier"
+            runs={runs.filter((run) => !isToday(run.createdAt))}
+          />
+        </>
       )}
-
-      <p className="text-xs text-muted-foreground">
-        Runs are processed asynchronously — status updates stream in live. See
-        your plan and credit use on the{" "}
-        <Link href="/dashboard/billing" className="underline underline-offset-4">
-          Billing page
-        </Link>
-        .
-      </p>
-    </div>
-  );
-}
-
-export default function RunsPage() {
-  return (
-    <RunsErrorBoundary>
-      <RunsTable />
-    </RunsErrorBoundary>
+      {status === "CanLoadMore" || status === "LoadingMore" ? (
+        <Button
+          variant="outline"
+          disabled={status === "LoadingMore"}
+          onClick={() => loadMore(RUNS_PAGE_SIZE)}
+        >
+          Show more
+        </Button>
+      ) : null}
+    </Page>
   );
 }

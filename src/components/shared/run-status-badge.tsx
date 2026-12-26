@@ -1,33 +1,46 @@
-import { Badge } from "@/components/ui/badge";
+import { AlertCircle, Check, Loader2 } from "lucide-react";
+
 import { cn } from "@/lib/utils";
 
 import type { Doc } from "../../../convex/_generated/dataModel";
 
 type RunStatus = Doc<"runs">["status"];
 
-const RUN_STATUS_STYLES: Record<
+const RUN_STATUS: Record<
   RunStatus,
-  { variant: "secondary" | "outline" | "destructive"; className?: string }
+  { label: string; icon: typeof Check; className: string; spins?: boolean }
 > = {
-  queued: { variant: "secondary" },
+  queued: {
+    label: "Waiting to start",
+    icon: Loader2,
+    className: "text-muted-foreground",
+    spins: true,
+  },
   running: {
-    variant: "outline",
-    className: "animate-pulse border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400",
+    label: "Writing",
+    icon: Loader2,
+    className: "text-brand-text",
+    spins: true,
   },
-  succeeded: {
-    variant: "outline",
-    className:
-      "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  succeeded: { label: "Done", icon: Check, className: "text-muted-foreground" },
+  failed: {
+    label: "Did not finish",
+    icon: AlertCircle,
+    className: "text-destructive",
   },
-  failed: { variant: "destructive" },
 };
 
 export function RunStatusBadge({ status }: { status: RunStatus }) {
-  const style = RUN_STATUS_STYLES[status];
-
+  const { label, icon: Icon, className, spins } = RUN_STATUS[status];
   return (
-    <Badge variant={style.variant} className={cn(style.className)}>
-      {status}
-    </Badge>
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 text-[13px] whitespace-nowrap",
+        className,
+      )}
+    >
+      <Icon className={cn("size-3.5", spins && "animate-spin")} />
+      {label}
+    </span>
   );
 }

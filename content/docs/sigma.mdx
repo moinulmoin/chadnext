@@ -1,0 +1,44 @@
+---
+title: Sigma
+---
+
+Sigma is the assistant beside every signed-in page. On a phone it is the middle tab. **Ctrl K** or **⌘K** opens it from anywhere.
+
+- **Chats have an address.** The open chat is in the page's address as `?chat=<id>`, so reloading keeps it. Earlier chats are under the title of the panel.
+- **It knows what is open.** The line above the message field says what Sigma sees, such as a file. The browser sends only its id. The server loads it like any other request, so a file or run from another workspace is refused (`convex/sigma.ts`, `src/components/sigma/use-viewing.ts`).
+- **It asks first.** A request to change something waits in the chat, on Home and on **Approvals**. See `src/config/actions.ts`.
+
+Without an AI key Sigma gives fixed answers: passages from files, runs, credits, and requests to start or delete a run.
+
+## Change it
+
+- **What it is told, and its tools**: `convex/sigma.ts`. See "Add a Sigma tool" in `AGENTS.md`.
+- **Suggested questions**: `src/components/sigma/sigma-intro.tsx`.
+- **Its place on the page**: `src/components/sigma/sigma-dock.tsx`.
+- **Messages per hour**: `sigmaMessagesPerHour` in `src/config/subscription.ts`.
+
+## Remove it
+
+[Remove the connectors](/docs/connectors) first: only Sigma uses them. Files can stay, because agents that people connect read them too.
+
+Delete these files:
+
+```bash
+rm -r convex/sigma.ts src/components/sigma src/components/files/sources.tsx \
+  src/app/dashboard/chat tests/confirm-gate.test.ts tests/sigma-viewing.test.ts \
+  content/docs/sigma.mdx
+```
+
+Delete the lines marked `sigma`, and everything between `sigma: start` and `sigma: end`, in:
+
+- `convex/schema.ts`, `convex/convex.config.ts`, `convex/approvals.ts`, `convex/rateLimiter.ts`
+- `src/config/subscription.ts`
+- `src/app/dashboard/billing/page.tsx`, `src/app/dashboard/settings/page.tsx`
+- `src/components/dashboard/dashboard-shell.tsx`, `src/components/dashboard/getting-started.tsx`
+- `tests/convex.ts`, `tests/actions.test.ts`, `tests/files.test.tsx`, `tests/workspaces.test.ts`
+
+Home and the menu close the gap by themselves. Text that names Sigma stays: find it with `rg Sigma src content README.md AGENTS.md` and reword it, starting with the first step on Home and the landing page.
+
+Then run `pnpm remove @convex-dev/agent`, start `pnpm dev` once to regenerate `convex/_generated/`, and run `pnpm check`.
+
+The `sigma` caller stays in `convex/schema.ts`. It is part of the shared rules, and old rows in `approvals` and `activity` name it. Convex refuses the new schema while a table it no longer lists holds rows, so delete the rows of `sigmaThreads` and `sigmaMemories` in the Convex dashboard first.

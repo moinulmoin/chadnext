@@ -1,16 +1,18 @@
 import { HOUR, RateLimiter } from "@convex-dev/rate-limiter";
-import { v } from "convex/values";
+import { v } from "convex/values"; // sigma
 
-import { subscriptionPlans, type PlanId } from "../src/config/subscription";
+import { subscriptionPlans, type PlanId } from "../src/config/subscription"; // sigma
 import { components } from "./_generated/api";
-import { query } from "./_generated/server";
-import { requireWorkspace } from "./access";
-import { workspacePlan } from "./credits";
+import { query } from "./_generated/server"; // sigma
+import { requireWorkspace } from "./access"; // sigma
+import { workspacePlan } from "./credits"; // sigma
 
+// sigma: start
 export const SIGMA_CHAT_LIMITS = {
   free: subscriptionPlans.free.sigmaMessagesPerHour,
   pro: subscriptionPlans.pro.sigmaMessagesPerHour,
 } as const;
+// sigma: end
 
 export const limiter = new RateLimiter(components.rateLimiter, {
   // Run creation abuse guard, independent of credits (credits.ts).
@@ -21,6 +23,7 @@ export const limiter = new RateLimiter(components.rateLimiter, {
     capacity: 30,
   },
   fileUpload: { kind: "token bucket", rate: 200, period: HOUR }, // file-chat
+  // sigma: start
   // Sigma assistant messages, branched by plan at send time (the rate
   // limiter's TS types don't allow per-call config overrides for named
   // limits, so each plan gets its own named bucket).
@@ -36,8 +39,10 @@ export const limiter = new RateLimiter(components.rateLimiter, {
     period: HOUR,
     capacity: SIGMA_CHAT_LIMITS.pro,
   },
+  // sigma: end
 });
 
+// sigma: start
 export const SIGMA_CHAT_WINDOW_MS = HOUR;
 
 /** The named rate-limit bucket for the caller's plan. */
@@ -72,3 +77,4 @@ export const getSigmaChatUsage = query({
     };
   },
 });
+// sigma: end

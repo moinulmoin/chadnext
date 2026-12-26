@@ -6,13 +6,15 @@ People upload their own files and ask Sigma about them. Sigma answers from the p
 
 ## Use it
 
-Upload a PDF, text (`.txt`) or Markdown (`.md`) file on the **Files** page or in the chat. It is ready to ask about when its status changes from **Reading** to **Ready**. If it fails, the page says why.
+Upload a PDF, text (`.txt`) or Markdown (`.md`) file on the **Files** page or in the chat. Open a file to see the text Sigma read. If a file cannot be read, the **Files** page says why and what to do.
 
 These cannot be read:
 
 - Scanned PDFs, because they hold pictures of text. If only some pages are scans, the Files page says how many pages have no text.
 - PDFs with a password.
 - Files with more than 2 million characters, about 700 full pages.
+
+A source in an answer opens the file at that sentence, marked. The address is `/dashboard/files/<id>?passage=<passage>.<sentence>`, and `/dashboard/files/<id>/original` is the uploaded file itself.
 
 Files belong to the workspace and are private: opening one needs a signed-in member. Deleting a file removes it and its text at once. Chats that already quoted it keep the quote.
 
@@ -47,13 +49,14 @@ rm -r convex/files.ts convex/fileText.ts src/app/dashboard/files \
 
 Delete the lines marked `file-chat`, and everything between `file-chat: start` and `file-chat: end`, in:
 
-- `convex/schema.ts`, `convex/http.ts`, `convex/approvals.ts`, `convex/rateLimiter.ts`, `convex/sigma.ts`, `convex/mcp.ts`
+- `convex/schema.ts`, `convex/http.ts`, `convex/approvals.ts`, `convex/activity.ts`, `convex/rateLimiter.ts`, `convex/sigma.ts`, `convex/mcp.ts`
 - `src/config/actions.ts`, `src/config/subscription.ts`
-- `src/app/sw.ts`, `src/app/dashboard/activity/page.tsx`, `src/app/dashboard/chat/page.tsx`
-- `src/components/dashboard/dashboard-shell.tsx`, `src/components/sigma/chat-message.tsx`, `src/components/agents/access-choice.tsx`
-- `tests/actions.test.ts`, `tests/confirm-gate.test.ts`, `tests/mcp.test.ts`
+- `src/app/sw.ts`, `src/app/dashboard/activity/page.tsx`, `src/components/agents/access-choice.tsx`
+- `src/components/dashboard/`: `navigation.ts`, `getting-started.tsx`, `home.tsx`
+- `src/components/sigma/`: `chat-message.tsx`, `sigma-intro.tsx`, `sigma-panel.tsx`, `use-viewing.ts`
+- `tests/actions.test.ts`, `tests/confirm-gate.test.ts`, `tests/mcp.test.ts`, `tests/sigma-viewing.test.ts`
 
-Also delete the links to this page in `README.md`, `AGENTS.md` and `content/docs/index.mdx`, and the word "files" from the text people see in `convex/mcp.ts` and the chat page.
+Also delete the links to this page in `README.md`, `AGENTS.md` and `content/docs/index.mdx`, and the word "files" from the text people see in `convex/mcp.ts` and `src/components/sigma/sigma-intro.tsx`.
 
 Then run `pnpm remove unpdf`, start `pnpm dev` once to regenerate `convex/_generated/`, and run `pnpm check`.
 

@@ -15,15 +15,8 @@ import {
   type AgentAccess,
 } from "@/components/agents/access-choice";
 import { shortId } from "@/components/shared/approval-card";
-import { Badge } from "@/components/ui/badge";
+import { LoadingTile, Notice, Page, Tile } from "@/components/shared/page";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { siteConfig } from "@/config/site";
@@ -37,13 +30,13 @@ function CopyLine({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex items-center gap-2">
-      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-md border bg-muted/50 px-3 py-2 text-xs">
+      <code className="min-w-0 flex-1 rounded-lg wrap-anywhere bg-muted px-3 py-2.5 font-mono text-[13px]">
         {text}
       </code>
       <Button
         type="button"
         variant="outline"
-        size="icon"
+        size="icon-lg"
         aria-label={label}
         onClick={async () => {
           await navigator.clipboard.writeText(text);
@@ -73,26 +66,24 @@ function ConnectionRow({ connection }: { connection: Connection }) {
   };
 
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 py-3">
-      <div className="min-w-0 space-y-1 text-sm">
-        <p className="flex flex-wrap items-center gap-2">
-          <span className="break-all font-medium">{connection.name}</span>
-          <span className="font-mono text-xs text-muted-foreground">
+    <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3.5">
+      <div className="min-w-0 flex-1 basis-52">
+        <p className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-medium break-all">{connection.name}</span>
+          <span className="text-[13px] text-muted-foreground">
             #{shortId(connection._id)}
           </span>
-          <Badge variant="outline">
-            {connection.access === "write" ? "Read and write" : "Read only"}
-          </Badge>
         </p>
-        <p className="text-xs text-muted-foreground">
-          {isKey ? "Created" : "Connected"} {timeAgo(connection.connectedAt)} ·{" "}
+        <p className="text-sm text-muted-foreground">
+          {connection.access === "write" ? "Read and write" : "Read only"}.{" "}
+          {isKey ? "Created" : "Connected"} {timeAgo(connection.connectedAt)},{" "}
           {connection.lastUsedAt
             ? `last used ${timeAgo(connection.lastUsedAt)}`
-            : "never used"}
+            : "not used yet"}
         </p>
       </div>
       <Button
-        size="sm"
+        size="lg"
         variant="outline"
         disabled={isBusy}
         onClick={handleDisconnect}
@@ -111,7 +102,7 @@ function ConnectionList({
   empty: string;
 }) {
   if (connections.length === 0) {
-    return <p className="py-3 text-sm text-muted-foreground">{empty}</p>;
+    return <p className="mt-2 text-muted-foreground">{empty}</p>;
   }
   return (
     <ul className="divide-y">
@@ -145,10 +136,10 @@ function NewApiKey() {
 
   if (apiKey) {
     return (
-      <div className="space-y-3 rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
+      <div className="space-y-3 rounded-xl bg-primary p-4 text-primary-foreground [&_code]:bg-background [&_code]:text-foreground [&_button]:text-foreground">
         <p className="font-medium">Copy your key now. It is not shown again.</p>
         <CopyLine text={apiKey} label="Copy the API key" />
-        <Button size="sm" variant="outline" onClick={() => setApiKey(null)}>
+        <Button variant="outline" onClick={() => setApiKey(null)}>
           Done
         </Button>
       </div>
@@ -156,7 +147,7 @@ function NewApiKey() {
   }
 
   return (
-    <form onSubmit={handleCreate} className="space-y-4 rounded-md border p-4">
+    <form onSubmit={handleCreate} className="max-w-xl space-y-4 border-t pt-5">
       <div className="space-y-2">
         <Label htmlFor="key-name">Name of the new key</Label>
         <Input
@@ -166,10 +157,11 @@ function NewApiKey() {
           placeholder="Nightly script"
           maxLength={60}
           required
+          className="h-10"
         />
       </div>
       <AccessChoice value={access} onChange={setAccess} />
-      <Button type="submit" size="sm" disabled={isBusy || !name.trim()}>
+      <Button type="submit" size="lg" disabled={isBusy || !name.trim()}>
         Create key
       </Button>
     </form>
@@ -180,82 +172,71 @@ export function ConnectedAgents() {
   const { data, isError } = useQuery(convexQuery(api.connections.list, {}));
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Connected agents</h1>
-        <p className="text-sm text-muted-foreground">
-          Agents and scripts that can use {siteConfig.name} for you. Disconnecting
-          one works at once, and cancels what it is waiting for you to approve.
-        </p>
-        {/* connectors: start */}
-        <p className="text-sm text-muted-foreground">
-          To let Sigma look things up in a service you use, see{" "}
-          <Link href="/dashboard/connectors" className="underline underline-offset-4">
-            Connectors
-          </Link>
-          .
-        </p>
-        {/* connectors: end */}
-      </div>
-
+    <Page
+      title="Connected agents"
+      description={`Agents and scripts that can use ${siteConfig.name} for you. Disconnecting one works at once, and cancels what it is waiting for you to answer.`}
+    >
       {!data ? (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            {isError
-              ? "Failed to load connections. Please try again."
-              : "Loading connections..."}
-          </CardContent>
-        </Card>
+        isError ? (
+          <Notice>Your connections could not be loaded. Reload to try again.</Notice>
+        ) : (
+          <LoadingTile label="Loading connections" />
+        )
       ) : (
         <>
-          <Card>
-            <CardHeader>
-              <CardTitle>Connect an agent</CardTitle>
-              <CardDescription>
-                Add this address to your agent as a remote MCP server. It opens
-                a page here where you choose what it may do.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
+          <Tile>
+            <h2 className="text-lg font-semibold">Connect an agent</h2>
+            <p className="mt-1 max-w-prose text-muted-foreground">
+              Add this address to your agent as a remote MCP server. It opens a
+              page here where you choose what it may do.
+            </p>
+            <div className="mt-4 space-y-3">
               <CopyLine text={data.serverUrl} label="Copy the server address" />
-              <p className="text-xs text-muted-foreground">In Claude Code:</p>
+              <p className="text-sm text-muted-foreground">In Claude Code:</p>
               <CopyLine
                 text={`claude mcp add --transport http ${siteConfig.name.toLowerCase()} ${data.serverUrl}`}
                 label="Copy the Claude Code command"
               />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Agents</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ConnectionList
-                connections={data.connections.filter(({ kind }) => kind === "agent")}
-                empty="No agents are connected."
-              />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>API keys</CardTitle>
-              <CardDescription>
+            </div>
+          </Tile>
+          <Tile>
+            <h2 className="text-lg font-semibold">Agents</h2>
+            <ConnectionList
+              connections={data.connections.filter(({ kind }) => kind === "agent")}
+              empty="No agents are connected."
+            />
+          </Tile>
+          <Tile className="space-y-5">
+            <div>
+              <h2 className="text-lg font-semibold">API keys</h2>
+              <p className="mt-1 max-w-prose text-muted-foreground">
                 For scripts. Send a key to the same address as{" "}
-                <code>Authorization: Bearer</code>. It works until you revoke it.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
+                <code className="font-mono text-[0.85em]">
+                  Authorization: Bearer
+                </code>
+                . It works until you revoke it.
+              </p>
               <ConnectionList
                 connections={data.connections.filter(({ kind }) => kind === "apiKey")}
-                empty="No API keys."
+                empty="You have no keys."
               />
-              <NewApiKey />
-            </CardContent>
-          </Card>
+            </div>
+            <NewApiKey />
+          </Tile>
         </>
       )}
-    </div>
+      {/* connectors: start */}
+      <p className="px-1 text-sm text-muted-foreground">
+        To let Sigma look things up in a service you use, see{" "}
+        <Link
+          href="/dashboard/connectors"
+          className="text-foreground underline underline-offset-4"
+        >
+          Connectors
+        </Link>
+        .
+      </p>
+      {/* connectors: end */}
+    </Page>
   );
 }

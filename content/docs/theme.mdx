@@ -1,0 +1,45 @@
+---
+title: Change the look
+---
+
+The look of the app is in one folder, `src/theme`. Every page follows it, in light and dark, and so does the landing page.
+
+## Colours and corners
+
+Edit `src/theme/theme.css`:
+
+| Value | What it changes |
+|---|---|
+| `--brand` | Requests that wait for an answer, the main button and Sigma's mark |
+| `--brand-foreground` | Text on top of `--brand` |
+| `--brand-text` | The brand colour as text and as the outline of what has keyboard focus |
+| `--hue` | The tint of every grey, from 0 to 360 |
+| `--radius` | Corner size. `0` gives square corners |
+
+The `.dark` part holds the dark theme's own values.
+
+For a blue app:
+
+```css
+:root {
+  --brand: oklch(0.52 0.2 262);
+  --brand-foreground: oklch(0.98 0.01 262);
+  --brand-text: oklch(0.45 0.18 262);
+  --hue: 262;
+}
+.dark {
+  --brand: oklch(0.7 0.15 262);
+  --brand-foreground: oklch(0.2 0.05 262);
+  --brand-text: oklch(0.8 0.1 262);
+}
+```
+
+Check that `--brand-foreground` is easy to read on `--brand`, and `--brand-text` on white (on near black in the dark theme): a contrast of 4.5 to 1 or more.
+
+## Typefaces
+
+Edit `src/theme/fonts.ts`. `body` is for text and `display` for titles and large numbers. Any Google font works: change the import and the name.
+
+## Name and mark
+
+The name is in `src/config/site.ts`. The mark at the top of the menu is its first letter; to use a logo, change `src/components/shared/app-mark.tsx`.

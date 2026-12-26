@@ -62,7 +62,7 @@ export function useFileUpload() {
         file,
       }));
       setUploads((current) => [
-        ...current,
+        ...current.filter(({ error }) => !error),
         ...added.map(({ key, file }) => ({ key, name: file.name, progress: 0 })),
       ]);
       for (const { key, file } of added) await uploadOne(key, file);

@@ -6,6 +6,8 @@ const withMDX = createMDX();
 
 const nextConfig: NextConfig = {
   reactCompiler: true,
+  // Its button would cover the account menu. Errors still show.
+  devIndicators: false,
   // Pages where one click approves something must not load inside another site.
   headers: async () => [
     {

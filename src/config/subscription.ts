@@ -45,7 +45,7 @@ export type PlanId = Plan["id"]
 export function planFeatures(plan: Plan): string[] {
   return [
     `${plan.credits.toLocaleString("en-US")} credits per month`,
-    `${plan.sigmaMessagesPerHour} Sigma messages per hour`,
+    `${plan.sigmaMessagesPerHour} Sigma messages per hour`, // sigma
     `${plan.files.count} files, ${plan.files.totalMb.toLocaleString("en-US")} MB in total`, // file-chat
     ...plan.features,
   ]

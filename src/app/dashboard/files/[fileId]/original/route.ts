@@ -1,5 +1,5 @@
 import { fetchAuthQuery } from "@/lib/auth-server";
-import { api } from "../../../../../convex/_generated/api";
+import { api } from "../../../../../../convex/_generated/api";
 
 const CONTENT_TYPES = {
   pdf: "application/pdf",

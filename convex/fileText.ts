@@ -61,7 +61,7 @@ async function readPdf(bytes: Uint8Array): Promise<FileText> {
     throw new UnreadableFile(
       (error as Error).name === "PasswordException"
         ? "This PDF is protected with a password. Remove the password and upload it again."
-        : "This PDF is damaged or not really a PDF.",
+        : "This PDF is damaged or not really a PDF. Save it as a PDF again and upload the new one.",
     );
   }
   const passages: Passage[] = [];

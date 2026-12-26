@@ -1,4 +1,4 @@
-import agent from "@convex-dev/agent/convex.config";
+import agent from "@convex-dev/agent/convex.config"; // sigma
 import mcp from "@convex-dev/mcp/convex.config"; // agent-access
 import betterAuth from "@convex-dev/better-auth/convex.config";
 import polar from "@convex-dev/polar/convex.config";
@@ -8,7 +8,7 @@ import { defineApp } from "convex/server";
 
 const app = defineApp();
 
-app.use(agent);
+app.use(agent); // sigma
 app.use(betterAuth);
 app.use(mcp); // agent-access
 app.use(polar);

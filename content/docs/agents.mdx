@@ -6,7 +6,7 @@ People can let Claude, ChatGPT, Cursor or a script use the app for them. The app
 
 ## Connect an agent
 
-1. Open **Connected agents** in the dashboard and copy the server address. Locally it is `http://127.0.0.1:3211/mcp`; in production it is `https://<your-deployment>.convex.site/mcp`.
+1. Open **Connected agents** in the account menu and copy the server address. Locally it is `http://127.0.0.1:3211/mcp`; in production it is `https://<your-deployment>.convex.site/mcp`.
 2. Add it to your agent as a remote MCP server. In Claude Code:
 
    ```bash
@@ -66,7 +66,7 @@ Delete the lines marked `agent-access`, and everything between `agent-access: st
 - `convex/convex.config.ts`
 - `convex/http.ts`
 - `convex/approvals.ts`
-- `src/components/dashboard/dashboard-shell.tsx`
+- `src/components/dashboard/navigation.ts`
 - `tests/actions.test.ts`
 - `tests/convex.ts`
 

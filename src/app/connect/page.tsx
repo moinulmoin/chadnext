@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
 import { ConnectRequest } from "@/components/agents/connect-request";
+import { AppMark } from "@/components/shared/app-mark";
 import { agentAccess } from "@/config/agents";
 import { isAuthenticated } from "@/lib/auth-server";
 
@@ -24,7 +25,8 @@ export default async function ConnectPage({
     redirect(`/login?next=${encodeURIComponent(next)}`);
   }
   return (
-    <main className="flex min-h-screen items-center justify-center bg-muted/30 px-4 py-8">
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-desk px-4 py-8">
+      <AppMark />
       <ConnectRequest requestId={requestId} />
     </main>
   );

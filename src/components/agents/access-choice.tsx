@@ -53,19 +53,19 @@ export function AccessChoice({
         <label
           key={access}
           className={cn(
-            "flex cursor-pointer gap-3 rounded-md border p-3 text-sm",
-            value === access && "border-primary bg-muted/50",
+            "flex cursor-pointer gap-3 rounded-xl border p-3.5 text-sm has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-brand-text",
+            value === access && "border-foreground bg-muted/60",
           )}
         >
           <input
             type="radio"
             name="access"
-            className="mt-0.5 accent-primary"
+            className="mt-0.5 size-4 shrink-0 accent-foreground outline-none"
             checked={value === access}
             onChange={() => onChange(access)}
           />
           <span>
-            <span className="font-medium">{OPTIONS[access].label}</span>
+            <span className="text-base font-medium">{OPTIONS[access].label}</span>
             <span className="block text-muted-foreground">
               {OPTIONS[access].description}
             </span>

@@ -12,14 +12,8 @@ import {
   AccessChoice,
   type AgentAccess,
 } from "@/components/agents/access-choice";
+import { Tile } from "@/components/shared/page";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { siteConfig } from "@/config/site";
 import { errorMessage } from "@/lib/utils";
 
@@ -34,12 +28,10 @@ function destination(redirectUri: string) {
 
 function Message({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <Card className="w-full max-w-md">
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-        <CardDescription>{children}</CardDescription>
-      </CardHeader>
-    </Card>
+    <Tile className="w-full max-w-lg sm:p-8">
+      <h1 className="text-2xl font-semibold">{title}</h1>
+      <p className="mt-2 text-muted-foreground">{children}</p>
+    </Tile>
   );
 }
 
@@ -66,7 +58,7 @@ export function ConnectRequest({ requestId }: { requestId: string }) {
 
   if (decided) {
     return (
-      <Message title={decided === "connected" ? "Connected" : "Denied"}>
+      <Message title={decided === "connected" ? "Connected" : "Not connected"}>
         Go back to your agent. You can manage connections on the{" "}
         <Link href="/dashboard/agents" className="underline underline-offset-4">
           Connected agents
@@ -91,50 +83,57 @@ export function ConnectRequest({ requestId }: { requestId: string }) {
   }
 
   return (
-    <Card className="w-full max-w-md">
-      <CardHeader>
-        <CardTitle className="break-words text-xl">
+    <Tile className="w-full max-w-lg space-y-6 sm:p-8">
+      <div>
+        <h1 className="text-2xl leading-tight font-semibold wrap-anywhere sm:text-3xl">
           Connect “{request.clientName}” to {siteConfig.name}?
-        </CardTitle>
-        <CardDescription>
+        </h1>
+        <p className="mt-2 text-muted-foreground">
           The agent chose this name itself. Only continue if you just started
           connecting it.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <dl className="space-y-1 text-sm">
-          {[
-            ["Sends you back to", destination(request.redirectUri)],
-            ["Signed in as", request.email],
-            ["Workspace", request.workspaceName],
-          ].map(([term, detail]) => (
-            <div key={term} className="flex justify-between gap-4">
-              <dt className="shrink-0 text-muted-foreground">{term}</dt>
-              <dd className="min-w-0 break-words text-right">{detail}</dd>
-            </div>
-          ))}
-        </dl>
-        <AccessChoice
-          value={access}
-          onChange={setAccess}
-          canWrite={request.canAskToWrite}
-        />
-        <div className="flex justify-end gap-2">
+        </p>
+      </div>
+      <dl className="space-y-1.5 border-y py-4 text-sm">
+        {[
+          ["Sends you back to", destination(request.redirectUri)],
+          ["Signed in as", request.email],
+          ["Workspace", request.workspaceName],
+        ].map(([term, detail]) => (
+          <div key={term} className="flex justify-between gap-4">
+            <dt className="shrink-0 text-muted-foreground">{term}</dt>
+            <dd className="min-w-0 text-right font-medium wrap-anywhere">
+              {detail}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <AccessChoice
+        value={access}
+        onChange={setAccess}
+        canWrite={request.canAskToWrite}
+      />
+      <div>
+        <div className="flex flex-wrap gap-2">
           <Button
-            variant="outline"
+            size="lg"
+            disabled={isBusy}
+            onClick={() => handleDecision(access)}
+          >
+            Connect
+          </Button>
+          <Button
+            size="lg"
+            variant="ghost"
             disabled={isBusy}
             onClick={() => handleDecision(null)}
           >
-            Deny
-          </Button>
-          <Button disabled={isBusy} onClick={() => handleDecision(access)}>
-            Connect
+            Don&apos;t connect
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground">
+        <p className="mt-3 text-[13px] text-muted-foreground">
           You can disconnect it at any time under Connected agents.
         </p>
-      </CardContent>
-    </Card>
+      </div>
+    </Tile>
   );
 }

@@ -31,7 +31,7 @@ Polar webhook → `https://<deployment>.convex.site/polar/events` (all `subscrip
 - [ ] Billing page: unconfigured setup card OR checkout redirect + portal with Polar env
 - [ ] Pro upgrade grants its credits and lifts the Sigma hourly limit
 - [ ] Settings: rename persists; avatar uploads; "What Sigma knows" lists + deletes memories
-- [ ] ⌘K → "Ask Sigma" routes to chat with query prefilled
+- [ ] ⌘K or Ctrl K → opens Sigma beside the page, ready to type
 - [ ] `/privacy`, `/terms` render; no dead links anywhere
 - [ ] `pnpm build` green on real codegen types; `pnpm lint` exit 0
 
