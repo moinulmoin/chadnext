@@ -33,8 +33,10 @@ Every AI app has to build the same two loops. ChadNext ships both, wired end-to-
 - **Data layer** — TanStack Query via the official `@convex-dev/react-query` adapter
 - **Env** — `@t3-oss/env-nextjs`: typed, loud failures, zero-config boot
 - **Landing** — bento features, agent-native hero, functional motion, PWA, SEO/OG
-- **Runs table** — TanStack Table; artifacts render as markdown
-- ⌘K "Ask Sigma" command palette, seeded demo data, legal page stubs
+- **Runs** — a list by day; results render as markdown with one button to copy them
+- **Sigma beside every page** — it knows which page, file or run is open; ⌘K or Ctrl K jumps to it, and it is [easy to remove](content/docs/sigma.mdx)
+- **One place for the look** — [colours, typefaces and corner size](content/docs/theme.mdx), in light and dark
+- Seeded demo data, legal page stubs
 
 ## Quickstart
 
@@ -50,9 +52,9 @@ pnpm dev
 
 Then:
 
-1. Open [http://localhost:3000/login](http://localhost:3000/login), enter any email address and press **Send OTP**.
+1. Open [http://localhost:3000/login](http://localhost:3000/login), enter any email address and press **Send me a code**.
 2. Copy the 6-digit code from the terminal running `pnpm dev` (look for `Sign-in code for`), enter it and continue to the dashboard.
-3. Open **Runs**, press **New Run**, type an instruction and press **Start Run**. It finishes with mock output.
+3. Open **Runs**, press **New run**, say what you want made and press **Start the run**. Without an AI key you get an example result.
 
 ## Check your changes
 

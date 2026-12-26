@@ -57,10 +57,12 @@ async function world() {
   const t = setup();
   const alice = await signIn(t, "alice");
   const bob = await signIn(t, "bob");
+  // sigma: start
   callers.sigma = {
     kind: "sigma",
     threadId: await alice.as.mutation(api.sigma.createThread, {}),
   };
+  // sigma: end
   callers.agent = await connectAgent(t, alice, "Claude");
   const addRun = (workspaceId = alice.workspaceId) =>
     t.run((ctx) =>
@@ -737,6 +739,22 @@ test("the activity log says who, what, on what and the result", async () => {
   );
 });
 
+test("the activity log names a record while it exists, in its workspace only", async () => {
+  const w = await world();
+  const page = { paginationOpts: { numItems: 20, cursor: null } };
+  const names = async (who = w.alice) =>
+    (await who.as.query(api.activity.list, page)).page.map(
+      ({ targetName }) => targetName,
+    );
+  await w.bob.as.mutation(api.runs.deleteRun, { runId: w.runId });
+  expect(await names(w.bob)).toEqual([undefined]);
+
+  await w.alice.as.mutation(api.runs.retryRun, { runId: w.runId });
+  expect(await names()).toEqual(["SECRET existing instruction"]);
+  await w.alice.as.mutation(api.runs.deleteRun, { runId: w.runId });
+  expect(await names()).toEqual([undefined, undefined]);
+});
+
 test.each(everyCall)(
   "the log of $name by $kind holds no prompt or output",
   async ({ name, kind }) => {
@@ -773,8 +791,8 @@ const otherMutations = [
   // Deciding on requests, and what the chat does afterwards.
   "approvals.decide",
   "approvals.expire",
-  "sigma.approvalDecided",
-  "sigma.answerDecidedCalls",
+  "sigma.approvalDecided", // sigma
+  "sigma.answerDecidedCalls", // sigma
   // The run loop working through runs that were already paid for.
   "runs.setRunRunning",
   "runs.completeRun",
@@ -813,10 +831,10 @@ const otherMutations = [
   "connections.disconnect",
   // agent-access: end
   // A person's own chats, memories and profile.
-  "sigma.createThread",
-  "sigma.stopStream",
-  "sigma.deleteMemory",
-  "sigma.recordMemoryInternal",
+  "sigma.createThread", // sigma
+  "sigma.stopStream", // sigma
+  "sigma.deleteMemory", // sigma
+  "sigma.recordMemoryInternal", // sigma
   "users.updateProfile",
   "users.generateUploadUrl",
 ];

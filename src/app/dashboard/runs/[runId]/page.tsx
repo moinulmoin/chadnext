@@ -3,20 +3,23 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { type GenericId } from "convex/values";
-import { useAction, useMutation } from "convex/react";
+import { useMutation } from "convex/react";
 import { useQuery } from "@tanstack/react-query";
 import { convexQuery } from "@convex-dev/react-query";
 import Markdown from "react-markdown";
-import { AlertCircle, ArrowLeft, RotateCcw, Trash2, Zap } from "lucide-react";
+import { Copy, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "../../../../../convex/_generated/api";
+import type { Doc, Id } from "../../../../../convex/_generated/dataModel";
+import { RetryRunButton } from "@/components/dashboard/retry-run-button";
+import { MARKDOWN_CLASSES } from "@/components/shared/markdown";
+import { EmptyTile, LoadingTile, Page, Tile } from "@/components/shared/page";
 import { RunStatusBadge } from "@/components/shared/run-status-badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -24,55 +27,14 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { Separator } from "@/components/ui/separator";
-import { doneId, errorMessage, timeAgo } from "@/lib/utils";
+import { doneId, errorMessage, runTitle, timeAgo } from "@/lib/utils";
 
-const MARKDOWN_CLASSES =
-  "[&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold [&_p]:my-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-muted-foreground/30 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 [&_hr]:my-4 [&_border-t]:my-4";
+const back = { href: "/dashboard/runs", label: "Runs" };
 
-function formatCost(costCents: number) {
-  return `$${(costCents / 100).toFixed(2)}`;
-}
-
-function formatDuration(createdAt: number, completedAt?: number) {
-  if (!completedAt) {
-    return "—";
-  }
-  return `${Math.max((completedAt - createdAt) / 1000, 0).toFixed(1)}s`;
-}
-
-export default function RunDetailPage() {
+function DeleteRun({ runId }: { runId: Id<"runs"> }) {
   const router = useRouter();
-  const params = useParams<{ runId: string }>();
-
-  const runId = params.runId as GenericId<"runs">;
-  const runQuery = useQuery(convexQuery(api.runs.get, { runId }));
-
-  const retryRun = useMutation(api.runs.retryRun);
   const deleteRun = useMutation(api.runs.deleteRun);
-  const processRun = useAction(api.runs.processRun);
-
   const [isDeleting, setIsDeleting] = useState(false);
-  const [isRetrying, setIsRetrying] = useState(false);
-
-  const handleRetry = async () => {
-    setIsRetrying(true);
-    try {
-      doneId(await retryRun({ runId }));
-
-      toast.success("Run re-queued");
-      processRun({ runId }).catch((error) => {
-        const message =
-          error instanceof Error ? error.message : "Failed to start processing.";
-        toast.error("Run processing failed", { description: message });
-      });
-    } catch (error) {
-      const message = errorMessage(error, "Failed to retry run.");
-      toast.error(message);
-    } finally {
-      setIsRetrying(false);
-    }
-  };
 
   const handleDelete = async () => {
     setIsDeleting(true);
@@ -81,149 +43,176 @@ export default function RunDetailPage() {
       toast.success("Run deleted");
       router.push("/dashboard/runs");
     } catch (error) {
-      toast.error(errorMessage(error, "Failed to delete run."));
+      toast.error(errorMessage(error, "The run could not be deleted."));
       setIsDeleting(false);
     }
   };
 
-  if (runQuery.isPending) {
-    return (
-      <Card>
-        <CardContent className="py-10 text-center text-sm text-muted-foreground">
-          Loading run...
-        </CardContent>
-      </Card>
-    );
-  }
-
-  if (runQuery.isError || runQuery.data === null) {
-    return (
-      <Card>
-        <CardContent className="space-y-3 py-10 text-center">
-          <p className="font-medium">Run not found</p>
-          <Button variant="outline" asChild>
-            <Link href="/dashboard/runs">Back to Runs</Link>
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button size="icon-lg" variant="ghost" aria-label="Delete this run">
+          <Trash2 />
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Delete this run?</DialogTitle>
+          <DialogDescription>
+            Its result goes with it. You cannot undo this.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button size="lg" variant="ghost">
+              Keep it
+            </Button>
+          </DialogClose>
+          <Button
+            size="lg"
+            variant="outline"
+            className="border-destructive/50 text-destructive hover:text-destructive"
+            onClick={handleDelete}
+            disabled={isDeleting}
+          >
+            {isDeleting ? "Deleting…" : "Delete the run"}
           </Button>
-        </CardContent>
-      </Card>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Result({ run }: { run: Doc<"runs"> }) {
+  if (run.status === "failed") {
+    return (
+      <>
+        <h2 className="text-xl font-semibold">This run did not finish</h2>
+        <p className="mt-1 text-muted-foreground wrap-anywhere">
+          {run.errorMessage ?? "Something went wrong while writing it."}
+          {run.isSeed ? null : " Its credits were given back."}
+        </p>
+        <RetryRunButton runId={run._id} size="lg" className="mt-5" />
+      </>
+    );
+  }
+  if (run.status === "succeeded") {
+    return (
+      <div className={`max-w-prose sm:text-[17px] ${MARKDOWN_CLASSES}`}>
+        <Markdown>{run.output ?? ""}</Markdown>
+      </div>
+    );
+  }
+  return (
+    <div role="status">
+      <p className="font-heading text-xl font-semibold">Writing it now</p>
+      <p className="mt-1 text-muted-foreground">
+        You can leave this page. The result is saved either way.
+      </p>
+      <div className="mt-6 space-y-3">
+        {["w-11/12", "w-3/4", "w-5/6", "w-2/5"].map((width) => (
+          <div
+            key={width}
+            className={`h-3.5 animate-pulse rounded-full bg-muted ${width}`}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const detailsOf = (run: Doc<"runs">) => [
+  ["Model", run.model],
+  ["Tokens", run.tokensUsed.toLocaleString("en-US")],
+  ["Model cost", `$${(run.costCents / 100).toFixed(2)}`],
+  ...(run.completedAt
+    ? [
+        [
+          "Took",
+          `${Math.max((run.completedAt - run.createdAt) / 1000, 0).toFixed(1)} s`,
+        ],
+      ]
+    : []),
+];
+
+export default function RunPage() {
+  const { runId } = useParams<{ runId: Id<"runs"> }>();
+  const { data: run, isPending } = useQuery(
+    convexQuery(api.runs.get, { runId }),
+  );
+
+  if (isPending) {
+    return (
+      <Page title="Run" back={back}>
+        <LoadingTile label="Loading the run" />
+      </Page>
+    );
+  }
+  if (!run) {
+    return (
+      <Page title="Run" back={back}>
+        <EmptyTile title="This run is not here">
+          <p>It was deleted, or it is not yours to see.</p>
+          <Button size="lg" className="mt-5" asChild>
+            <Link href="/dashboard/runs">See your runs</Link>
+          </Button>
+        </EmptyTile>
+      </Page>
     );
   }
 
-  const run = runQuery.data;
+  const title = runTitle(run.instruction);
+  const { output } = run;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(output ?? "");
+      toast.success("Copied");
+    } catch {
+      toast.error("Your browser did not allow copying. Select the text instead.");
+    }
+  };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button variant="ghost" size="sm" asChild>
-          <Link href="/dashboard/runs">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Runs
-          </Link>
-        </Button>
-
-        <div className="flex items-center gap-2">
-          {run.status === "failed" ? (
-            <Button size="sm" onClick={handleRetry} disabled={isRetrying}>
-              <RotateCcw className="mr-2 h-4 w-4" />
-              {isRetrying ? "Retrying..." : "Retry Run"}
+    <Page
+      title={title}
+      description={
+        <>
+          <RunStatusBadge status={run.status} />
+          <span className="text-sm">{timeAgo(run.createdAt)}</span>
+        </>
+      }
+      back={back}
+      actions={
+        <div className="flex gap-1">
+          {output ? (
+            <Button size="lg" onClick={copy}>
+              <Copy />
+              Copy
             </Button>
           ) : null}
-          <Dialog>
-            <DialogTrigger asChild>
-              <Button variant="destructive" size="sm">
-                <Trash2 className="mr-2 h-4 w-4" />
-                Delete
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Delete run?</DialogTitle>
-                <DialogDescription>
-                  This action cannot be undone. The run and its artifact will be permanently
-                  removed.
-                </DialogDescription>
-              </DialogHeader>
-              <DialogFooter>
-                <Button variant="destructive" onClick={handleDelete} disabled={isDeleting}>
-                  {isDeleting ? "Deleting..." : "Delete"}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+          <DeleteRun runId={run._id} />
         </div>
-      </div>
-
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between gap-3">
-            <CardTitle>Run</CardTitle>
-            <RunStatusBadge status={run.status} />
-          </div>
-          <CardDescription>Submitted {timeAgo(run.createdAt)}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <blockquote className="whitespace-pre-wrap rounded-md border-l-2 border-muted-foreground/30 bg-muted/50 px-3 py-2 text-sm">
+      }
+    >
+      <Tile className="sm:px-10 sm:py-9">
+        <Result run={run} />
+      </Tile>
+      {title !== run.instruction.trim() ? (
+        <Tile>
+          <h2 className="text-lg font-semibold">What was asked for</h2>
+          <p className="mt-1 whitespace-pre-wrap text-muted-foreground wrap-anywhere">
             {run.instruction}
-          </blockquote>
-
-          <Separator />
-
-          <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
-            <div>
-              <dt className="text-xs text-muted-foreground">Model</dt>
-              <dd className="mt-1 font-medium">{run.model}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">Tokens</dt>
-              <dd className="mt-1 font-medium tabular-nums">
-                {run.tokensUsed.toLocaleString()}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">Cost</dt>
-              <dd className="mt-1 font-medium tabular-nums">{formatCost(run.costCents)}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">Duration</dt>
-              <dd className="mt-1 font-medium tabular-nums">
-                {formatDuration(run.createdAt, run.completedAt)}
-              </dd>
-            </div>
-          </dl>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Artifact</CardTitle>
-          <CardDescription>The markdown output produced by this run.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {run.status === "succeeded" && run.output ? (
-            <div className={`text-sm leading-relaxed ${MARKDOWN_CLASSES}`}>
-              <Markdown>{run.output}</Markdown>
-            </div>
-          ) : run.status === "failed" ? (
-            <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{run.errorMessage || "This run failed. Retry it to process again."}</span>
-            </div>
-          ) : (
-            <div
-              className="flex items-center gap-2 rounded-md border px-3 py-6 text-sm text-muted-foreground"
-              role="status"
-              aria-live="polite"
-            >
-              <Zap
-                className={`h-4 w-4 ${run.status === "running" ? "animate-pulse text-blue-500" : ""}`}
-              />
-              {run.status === "running"
-                ? "Processing your instruction..."
-                : "Run is queued for processing..."}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+          </p>
+        </Tile>
+      ) : null}
+      <dl className="flex flex-wrap gap-x-5 gap-y-1 px-1 text-[13px] text-muted-foreground">
+        {detailsOf(run).map(([term, detail]) => (
+          <div key={term} className="flex gap-1.5">
+            <dt>{term}</dt>
+            <dd className="text-foreground tabular-nums">{detail}</dd>
+          </div>
+        ))}
+      </dl>
+    </Page>
   );
 }

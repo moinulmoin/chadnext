@@ -49,6 +49,14 @@ export function timeAgo(timestamp: number) {
   return `${Math.floor(months / 12)}y ago`
 }
 
+/** What was asked for, short enough for a title or a list. */
+export function runTitle(instruction: string, length = 80): string {
+  const line = instruction.trim().split("\n")[0].trim();
+  if (line.length <= length) return line;
+  const cut = line.slice(0, length);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > 20 ? cut.lastIndexOf(" ") : length)}…`;
+}
+
 /** ConvexError keeps the user-facing text in `data`; `message` is a server trace. */
 export function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof ConvexError) {

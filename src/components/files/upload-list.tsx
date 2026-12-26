@@ -2,10 +2,9 @@
 
 import { convexQuery } from "@convex-dev/react-query";
 import { useQuery } from "@tanstack/react-query";
-import { FileText, X } from "lucide-react";
+import { AlertCircle, Check, Loader2, X } from "lucide-react";
 
 import { api } from "../../../convex/_generated/api";
-import { FileStatusBadge } from "@/components/files/file-status-badge";
 import { Button } from "@/components/ui/button";
 import type { Upload } from "@/hooks/use-file-upload";
 
@@ -24,44 +23,62 @@ export function UploadList({
       {uploads.map(({ key, name, progress, error, fileId }) => {
         const file = data?.files.find(({ id }) => id === fileId);
         const problem = error ?? file?.errorMessage;
+        const Icon = problem
+          ? AlertCircle
+          : file?.status === "ready"
+            ? Check
+            : Loader2;
         return (
           <li
             key={key}
-            className="flex items-center gap-3 rounded-md border px-3 py-2 text-sm"
+            className="flex items-start gap-3 rounded-xl border bg-card px-4 py-3 text-sm"
           >
-            <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <Icon
+              className={`mt-0.5 size-4 shrink-0 ${
+                problem
+                  ? "text-destructive"
+                  : Icon === Loader2
+                    ? "animate-spin text-muted-foreground"
+                    : "text-brand-text"
+              }`}
+            />
             <div className="min-w-0 flex-1">
-              <p className="truncate">{name}</p>
-              {problem ? (
-                <p className="text-xs text-destructive">{problem}</p>
-              ) : fileId ? null : (
+              <p className="font-medium wrap-anywhere">
+                {name}
+                {error ? " was not uploaded" : null}
+              </p>
+              <p className="text-muted-foreground">
+                {problem ??
+                  (file?.status === "ready"
+                    ? "Ready to ask about"
+                    : fileId
+                      ? "Sigma is reading it"
+                      : `Uploading, ${progress}%`)}
+              </p>
+              {fileId || error ? null : (
                 <div
                   role="progressbar"
                   aria-label={`Uploading ${name}`}
                   aria-valuenow={progress}
-                  className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted"
+                  className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
                 >
-                  <div className="h-full bg-primary" style={{ width: `${progress}%` }} />
+                  <div
+                    className="h-full bg-primary"
+                    style={{ width: `${progress}%` }}
+                  />
                 </div>
               )}
             </div>
-            {file ? (
-              <FileStatusBadge status={file.status} />
-            ) : error ? null : (
-              <span className="text-xs tabular-nums text-muted-foreground">
-                Uploading {progress}%
-              </span>
-            )}
             {error || file ? (
               <Button
                 type="button"
                 variant="ghost"
-                size="icon"
-                className="h-6 w-6"
+                size="icon-sm"
+                className="-my-1 -mr-2"
+                aria-label={`Hide ${name}`}
                 onClick={() => onDismiss(key)}
               >
-                <X className="h-3.5 w-3.5" />
-                <span className="sr-only">Hide {name}</span>
+                <X />
               </Button>
             ) : null}
           </li>

@@ -303,6 +303,7 @@ export default defineSchema({
   }).index("by_service", ["service"]),
   // connectors: end
 
+  // sigma: start
   // Sigma's threads live in the agent component, which only knows their user.
   sigmaThreads: defineTable({
     threadId: v.string(),
@@ -317,4 +318,5 @@ export default defineSchema({
     content: v.string(),
     createdAt: v.number(),
   }).index("by_workspaceId_and_userId", ["workspaceId", "userId"]),
+  // sigma: end
 });

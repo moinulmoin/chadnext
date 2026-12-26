@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import agent from "@convex-dev/agent/test";
+import agent from "@convex-dev/agent/test"; // sigma
 import betterAuth from "@convex-dev/better-auth/test";
 import mcp from "@convex-dev/mcp/test"; // agent-access
 import rateLimiter from "@convex-dev/rate-limiter/test";
@@ -17,7 +17,7 @@ const modules = import.meta.glob("../convex/**/*.{ts,js}");
 /** The app's real schema, functions and components, in memory. */
 export function setup() {
   const t = convexTest(schema, modules);
-  agent.register(t);
+  agent.register(t); // sigma
   betterAuth.register(t);
   mcp.register(t); // agent-access
   rateLimiter.register(t);
