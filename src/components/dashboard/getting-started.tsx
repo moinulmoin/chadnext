@@ -59,26 +59,28 @@ export function GettingStarted() {
   // sigma: start
   const { ask, sending } = useSigma();
   const chats = useChats();
-  let question = "What can you do?";
-  let about = "Sigma knows your runs and credits.";
+  const first = {
+    question: "What can you do?",
+    about: "Sigma knows your runs and credits.",
+  };
   // file-chat: start
-  about = "You get the answer, and the page it came from.";
+  first.about = "You get the answer, and the page it came from.";
   if (ready) {
-    question = `What is ${ready.name} about?`;
-    about = `Sigma has read ${ready.name}. Ask this, or type your own question.`;
+    first.question = `What is ${ready.name} about?`;
+    first.about = `Sigma has read ${ready.name}. Ask this, or type your own question.`;
   }
   // file-chat: end
   steps.push({
     title: "Ask it something",
-    text: about,
+    text: first.about,
     isDone: (chats?.length ?? 0) > 0,
     action: (
       <Button
         className={stepButton}
         disabled={sending !== null}
-        onClick={() => ask(question)}
+        onClick={() => ask(first.question)}
       >
-        {question}
+        {first.question}
       </Button>
     ),
   });

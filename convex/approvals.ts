@@ -134,7 +134,7 @@ export const decide = mutation({
           requestId,
           approvalId,
         });
-        await tellCaller(ctx, approval);
+        await tellCaller(ctx, approval); // sigma
       }
     }
     return toApproval((await ctx.db.get(approvalId))!);
@@ -172,9 +172,10 @@ export async function close(
     result: status,
     reason,
   });
-  await tellCaller(ctx, approval);
+  await tellCaller(ctx, approval); // sigma
 }
 
+// sigma: start
 /** Outside agents find out by asking (convex/connections.ts). */
 async function tellCaller(ctx: MutationCtx, approval: Doc<"approvals">) {
   if (approval.caller.kind !== "sigma") return;
@@ -187,3 +188,4 @@ async function tellCaller(ctx: MutationCtx, approval: Doc<"approvals">) {
     console.error("Could not tell Sigma about a decision", error);
   }
 }
+// sigma: end

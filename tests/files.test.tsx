@@ -1,14 +1,14 @@
-import { mockModel } from "@convex-dev/agent";
-import { renderToStaticMarkup } from "react-dom/server";
+import { mockModel } from "@convex-dev/agent"; // sigma
+import { renderToStaticMarkup } from "react-dom/server"; // sigma
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import type { FileSearch } from "../convex/files";
 import { MAX_TEXT, splitText } from "../convex/fileText";
-import { sigma } from "../convex/sigma";
+import { sigma } from "../convex/sigma"; // sigma
 import { closestSentence, sentencesOf } from "../src/components/files/sentences";
-import { SigmaChatMessage } from "../src/components/sigma/chat-message";
+import { SigmaChatMessage } from "../src/components/sigma/chat-message"; // sigma
 import { freePlan } from "../src/config/subscription";
 import { fetchAuthQuery } from "../src/lib/auth-server";
 import { setup, signIn } from "./convex";
@@ -419,6 +419,7 @@ test("a file deleted while it is being read does not come back", async () => {
   expect((await w.search("parking")).passages).toEqual([]);
 });
 
+// sigma: start
 // ---------------------------------------------------------------------------
 // Sigma
 // ---------------------------------------------------------------------------
@@ -709,3 +710,4 @@ test("an image in an answer is not loaded", () => {
   expect(html).toContain("Hi");
   expect(html).not.toContain("evil.example");
 });
+// sigma: end

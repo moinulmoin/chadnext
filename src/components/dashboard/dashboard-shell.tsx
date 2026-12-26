@@ -85,7 +85,7 @@ function AccountMenu() {
       <DropdownMenuTrigger className="rounded-full" aria-label="Account">
         <Avatar className="size-10">
           <AvatarImage src={profile?.picture ?? undefined} alt="" />
-          <AvatarFallback className="bg-input/60 text-sm font-semibold">
+          <AvatarFallback className="bg-input/60 text-sm font-semibold text-foreground">
             {initials}
           </AvatarFallback>
         </Avatar>
@@ -311,7 +311,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       <SigmaProvider> {/* sigma */}
         <div className="flex min-h-dvh bg-desk">
           <Rail />
-          <main className="@container min-w-0 flex-1 pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0">
+          <main className="@container min-w-0 flex-1 pb-[calc(4rem+env(safe-area-inset-bottom))] has-[~[data-back-to-chat]]:pb-[calc(8rem+env(safe-area-inset-bottom))] lg:pb-0">
             {children}
           </main>
           <SigmaDock /> {/* sigma */}

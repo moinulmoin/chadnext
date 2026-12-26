@@ -112,17 +112,15 @@ function estimateTokens(text: string): number {
 }
 
 function mockArtifact(instruction: string): string {
-  return `# Mock Run
+  return `# Example result
 
-**You asked:**
+**You asked for:**
 
 > ${instruction}
 
-This is deterministic mock output so the full run loop works with zero API keys. ChadNext runs in mock mode because no AI provider key is configured.
+This text stands in for the real result, because no AI key is set up yet. Everything else is real: the credit it used, this page, and trying again if a run fails.
 
-In real mode, the finished artifact would appear here: a concise, well-structured markdown answer produced by the configured model (Vercel AI Gateway → OpenAI → Anthropic priority). Everything else behaves identically in both modes — the status machine (queued → running → succeeded/failed), token and cost metering, the artifact viewer, retry, and credits.
-
-Add \`VERCEL_AI_GATEWAY_API_KEY\` (or \`OPENAI_API_KEY\` / \`ANTHROPIC_API_KEY\`) to your deployment env to switch future runs to a real model.`;
+To get real results, add \`VERCEL_AI_GATEWAY_API_KEY\`, \`OPENAI_API_KEY\` or \`ANTHROPIC_API_KEY\` to your Convex deployment and start the run again.`;
 }
 
 export const list = query({

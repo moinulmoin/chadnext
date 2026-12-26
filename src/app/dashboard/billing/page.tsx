@@ -25,7 +25,7 @@ function PolarSetup() {
         Shown in development only. Everyone is on the Free plan and its limits
         apply. To sell Pro, add the Polar variables to your Convex deployment:
       </p>
-      <pre className="mt-3 overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs">
+      <pre className="mt-3 whitespace-pre-wrap wrap-anywhere rounded-lg bg-muted p-3 font-mono text-xs">
         {`npx convex env set POLAR_ORGANIZATION_TOKEN your-token
 npx convex env set POLAR_PRO_PRODUCT_ID prod_your-pro-product-id
 npx convex env set POLAR_WEBHOOK_SECRET your-webhook-secret`}

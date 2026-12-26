@@ -57,10 +57,12 @@ async function world() {
   const t = setup();
   const alice = await signIn(t, "alice");
   const bob = await signIn(t, "bob");
+  // sigma: start
   callers.sigma = {
     kind: "sigma",
     threadId: await alice.as.mutation(api.sigma.createThread, {}),
   };
+  // sigma: end
   callers.agent = await connectAgent(t, alice, "Claude");
   const addRun = (workspaceId = alice.workspaceId) =>
     t.run((ctx) =>
@@ -789,8 +791,8 @@ const otherMutations = [
   // Deciding on requests, and what the chat does afterwards.
   "approvals.decide",
   "approvals.expire",
-  "sigma.approvalDecided",
-  "sigma.answerDecidedCalls",
+  "sigma.approvalDecided", // sigma
+  "sigma.answerDecidedCalls", // sigma
   // The run loop working through runs that were already paid for.
   "runs.setRunRunning",
   "runs.completeRun",
@@ -829,10 +831,10 @@ const otherMutations = [
   "connections.disconnect",
   // agent-access: end
   // A person's own chats, memories and profile.
-  "sigma.createThread",
-  "sigma.stopStream",
-  "sigma.deleteMemory",
-  "sigma.recordMemoryInternal",
+  "sigma.createThread", // sigma
+  "sigma.stopStream", // sigma
+  "sigma.deleteMemory", // sigma
+  "sigma.recordMemoryInternal", // sigma
   "users.updateProfile",
   "users.generateUploadUrl",
 ];

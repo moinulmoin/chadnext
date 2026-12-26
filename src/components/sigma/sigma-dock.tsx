@@ -22,6 +22,7 @@ export function SigmaDock() {
       <>
         {cameFromChat && !isOpen ? (
           <button
+            data-back-to-chat
             type="button"
             onClick={open}
             className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-1/2 z-20 flex h-11 -translate-x-1/2 items-center gap-2 rounded-full bg-foreground px-5 text-sm font-semibold whitespace-nowrap text-background shadow-lg"
@@ -40,7 +41,7 @@ export function SigmaDock() {
             side="bottom"
             showCloseButton={false}
             onOpenAutoFocus={(event) => event.preventDefault()}
-            className="h-dvh gap-0 bg-card p-0 data-[state=open]:duration-300"
+            className="h-dvh gap-0 bg-card p-0 outline-none data-[state=open]:duration-300"
           >
             <SheetTitle className="sr-only">Sigma</SheetTitle>
             <SheetDescription className="sr-only">

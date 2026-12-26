@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePaginatedQuery } from "convex/react";
 
 import { api } from "../../../convex/_generated/api";
-import { sentencesOf } from "@/components/files/sentences";
+import { reflow, sentencesOf } from "@/components/files/sentences";
 import { LoadingTile, Tile } from "@/components/shared/page";
 import { Button } from "@/components/ui/button";
 
@@ -48,12 +48,13 @@ export function FileText({
         </Button>
       ) : null}
       <div className="max-w-prose space-y-4 text-base leading-relaxed whitespace-pre-line wrap-anywhere sm:text-[17px]">
-        {results.map(({ position, page, text }, index) => {
+        {results.map(({ position, page, text: stored }, index) => {
+          const text = page ? reflow(stored) : stored;
           const startsPage = page && page !== results[index - 1]?.page;
           const isMarked = position === marked?.passage;
           const sentence =
             isMarked && marked.sentence !== null
-              ? sentencesOf(text)[marked.sentence]
+              ? sentencesOf(stored)[marked.sentence]
               : undefined;
           const { start, end } = sentence ?? { start: 0, end: text.length };
           return (

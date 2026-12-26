@@ -153,9 +153,9 @@ export function Home() {
       {isNew ? (
         <GettingStarted />
       ) : (
-        <div className="grid items-start gap-3 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="grid items-start gap-3 @3xl:has-[>div:not(:empty)]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           {latest ? <LatestResult run={latest} /> : null}
-          <div className="space-y-3">
+          <div className="space-y-3 empty:hidden">
             {active.length > 0 ? (
               <Tile>
                 <h2 className="mb-2 text-lg font-semibold">Running now</h2>
@@ -202,32 +202,32 @@ export function Home() {
               </Tile>
             ) : null}
             <NoFilesYet /> {/* file-chat */}
-            {credits ? (
-              <Link
-                href="/dashboard/billing"
-                className="block rounded-2xl bg-card p-5 hover:bg-accent/60 sm:p-6 lg:hidden"
-              >
-                <span className="font-heading text-3xl font-semibold tabular-nums">
-                  {credits.balance.toLocaleString("en-US")}
-                </span>{" "}
-                <span className="text-muted-foreground">
-                  of {credits.allowance.toLocaleString("en-US")} credits left
-                </span>
-                <CreditCells
-                  balance={credits.balance}
-                  allowance={credits.allowance}
-                  className="mt-3 h-2.5"
-                />
-                {credits.renewsAt ? (
-                  <span className="mt-2.5 block text-sm text-muted-foreground">
-                    New credits on {formatDay(credits.renewsAt)}
-                  </span>
-                ) : null}
-              </Link>
-            ) : null}
           </div>
         </div>
       )}
+      {credits && !isNew ? (
+        <Link
+          href="/dashboard/billing"
+          className="block rounded-2xl bg-card p-5 hover:bg-accent/60 sm:p-6 lg:hidden"
+        >
+          <span className="font-heading text-3xl font-semibold tabular-nums">
+            {credits.balance.toLocaleString("en-US")}
+          </span>{" "}
+          <span className="text-muted-foreground">
+            of {credits.allowance.toLocaleString("en-US")} credits left
+          </span>
+          <CreditCells
+            balance={credits.balance}
+            allowance={credits.allowance}
+            className="mt-3 h-2.5"
+          />
+          {credits.renewsAt ? (
+            <span className="mt-2.5 block text-sm text-muted-foreground">
+              New credits on {formatDay(credits.renewsAt)}
+            </span>
+          ) : null}
+        </Link>
+      ) : null}
     </Page>
   );
 }

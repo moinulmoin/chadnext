@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import Link from "next/link";
 import { useMutation } from "convex/react";
 import { Check, X } from "lucide-react";
@@ -127,6 +127,7 @@ export function ApprovalCard({
   const [isBusy, setIsBusy] = useState(false);
   const { yes, no, done } = writeActions[approval.action];
   const who = callerName(approval.caller);
+  const title = useId();
 
   const handleDecision = async (approve: boolean) => {
     setIsBusy(true);
@@ -139,7 +140,8 @@ export function ApprovalCard({
         toast.error("That could not be done", { description: reason });
       } else if (status === "expired") {
         toast.error("This request had expired. Nothing changed.");
-      } else {
+      } else if (!compact) {
+        // The chat says it itself.
         toast.success(status === "done" ? done : "Nothing changed");
       }
     } catch (error) {
@@ -151,26 +153,28 @@ export function ApprovalCard({
 
   return (
     <section
-      aria-label={`${who} wants to ${askedFor(approval)}`}
+      aria-labelledby={title}
       className={cn(
         "flex flex-col rounded-2xl bg-primary text-primary-foreground",
         compact ? "p-4" : "p-5 sm:p-6",
       )}
     >
-      <p className="text-sm wrap-anywhere">
-        {who} wants to {askedFor(approval)}
-      </p>
-      <ApprovalRequest
-        approval={approval}
-        className={cn(
-          "mt-1 font-heading leading-snug font-semibold",
-          (approval.args.instruction ?? approval.summary ?? "").length > 160
-            ? "text-base"
-            : compact
-              ? "text-lg"
-              : "text-xl sm:text-2xl",
-        )}
-      />
+      <div id={title}>
+        <p className="text-sm wrap-anywhere">
+          {who} wants to {askedFor(approval)}
+        </p>
+        <ApprovalRequest
+          approval={approval}
+          className={cn(
+            "mt-1 font-heading leading-snug font-semibold",
+            (approval.args.instruction ?? approval.summary ?? "").length > 160
+              ? "text-base"
+              : compact
+                ? "text-lg"
+                : "text-xl sm:text-2xl",
+          )}
+        />
+      </div>
       <p className="mt-1.5 text-sm">
         {effectOf(approval.action)} Expires{" "}
         {new Date(approval.expiresAt).toLocaleString("en-US", {

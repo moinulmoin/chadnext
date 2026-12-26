@@ -108,6 +108,10 @@
     outline: 2px solid var(--brand-text);
     outline-offset: 2px;
   }
+  /* On the brand colour, its darker shade does not stand out. */
+  :is(section, li, div).bg-primary :is(a, button):focus-visible {
+    outline-color: var(--brand-foreground);
+  }
   ::selection {
     background: var(--mark);
     color: var(--foreground);

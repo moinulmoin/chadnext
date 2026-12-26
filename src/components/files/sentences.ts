@@ -9,6 +9,21 @@ export type Sentence = { start: number; end: number };
 /** Lines of a PDF break in the middle of a sentence; short ones are headings. */
 const FULL_LINE = 45;
 
+function isBrokenLine(text: string, breakAt: number, next: number) {
+  const line = breakAt - (text.lastIndexOf("\n", breakAt - 1) + 1);
+  const startsItem = /^\s*([-*•#]|\d+[.)])\s/.test(text.slice(next, next + 8));
+  return line >= FULL_LINE && !startsItem;
+}
+
+/**
+ * Text of a PDF without the line breaks of its page. Only breaks inside a
+ * sentence go, each for one space, so that positions stay the same.
+ */
+export const reflow = (text: string) =>
+  text.replace(/(?<![.!?:\n]["”’)]*)\n(?!\n)/g, (found, at: number) =>
+    isBrokenLine(text, at, at + 1) ? " " : found,
+  );
+
 export function sentencesOf(text: string): Sentence[] {
   const sentences: Sentence[] = [];
   let start = 0;
@@ -18,11 +33,7 @@ export function sentencesOf(text: string): Sentence[] {
   };
   for (const match of text.matchAll(/\n\s*\n|\n|(?<!\b\d{1,3})[.!?]["”’)]*\s+/g)) {
     const next = match.index + match[0].length;
-    if (match[0] === "\n") {
-      const line = match.index - (text.lastIndexOf("\n", match.index - 1) + 1);
-      const startsItem = /^\s*([-*•#]|\d+[.)])\s/.test(text.slice(next, next + 8));
-      if (line >= FULL_LINE && !startsItem) continue;
-    }
+    if (match[0] === "\n" && isBrokenLine(text, match.index, next)) continue;
     cut(match.index + match[0].trimEnd().length, next);
   }
   cut(text.length, text.length);

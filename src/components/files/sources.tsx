@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 import type { FileSearch, FoundPassage } from "../../../convex/files";
-import { closestSentence, sentencesOf } from "@/components/files/sentences";
+import { closestSentence, reflow, sentencesOf } from "@/components/files/sentences";
 
 /** What Sigma links to when it quotes a file. */
 const FILE_LINK = /\[([^\]]*)\]\((\/dashboard\/files\/[^)\s]+)\)/g;
@@ -104,8 +104,9 @@ export function FoundPassages({ query, passages }: Search) {
   return (
     <ol className="space-y-4">
       {passages.map((passage, index) => {
-        const { text, fileName, page } = passage;
-        const { from, to, sentence } = excerpt(text, query);
+        const { fileName, page } = passage;
+        const { from, to, sentence } = excerpt(passage.text, query);
+        const text = page ? reflow(passage.text) : passage.text;
         return (
           <li key={index} className="space-y-1.5">
             <blockquote className="border-l-2 border-input pl-3 whitespace-pre-line wrap-anywhere">

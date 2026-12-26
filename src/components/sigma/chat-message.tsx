@@ -159,12 +159,12 @@ function ToolStep({ part }: { part: MessagePartLike }) {
   const failed = part.state === "output-error" || output?.ok === false;
   const isDone = failed || part.state === "output-available";
   const note = part.errorText ?? output?.note;
-  let label = STEPS[name] ?? `Used ${name}`;
-  // file-chat: start
-  if (name === "searchFiles" && output?.passages) {
-    label = searchSummary(output as unknown as FileSearch);
-  }
-  // file-chat: end
+  const label =
+    // file-chat: start
+    name === "searchFiles" && output?.passages
+      ? searchSummary(output as unknown as FileSearch)
+      : // file-chat: end
+        (STEPS[name] ?? `Used ${name}`);
   return (
     <Step
       state={failed ? "problem" : isDone ? "done" : "working"}

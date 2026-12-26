@@ -1074,7 +1074,8 @@ async function mockRespond(
       : "You have no runs to delete.";
   } else if (/\b(create|start|new)\b.*\brun\b|\brun\b.*\b(about|on)\b/.test(lowered)) {
     const afterAbout = prompt.split(/\babout\b/i)[1]?.trim();
-    const instruction = (afterAbout || prompt).slice(0, 2000);
+    const wanted = (afterAbout || prompt).slice(0, 2000);
+    const instruction = wanted.charAt(0).toUpperCase() + wanted.slice(1);
     reply = await mockPropose(
       ctx.runMutation(internal.runs.createRunInternal, {
         ...actor,
