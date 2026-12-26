@@ -96,7 +96,13 @@ function ServiceRow({ service }: { service: Service }) {
       </div>
       <div className="flex items-center gap-2">
         {isConnected ? null : (
-          <Button size="lg" disabled={isBusy} onClick={handleConnect}>
+          <Button
+            size="lg"
+            // Reconnecting is something that needs the person.
+            variant={status === "off" ? "outline" : "default"}
+            disabled={isBusy}
+            onClick={handleConnect}
+          >
             {isBusy ? <Loader2 className="animate-spin" /> : null}
             {status === "off"
               ? "Connect"
