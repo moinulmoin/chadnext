@@ -3,6 +3,7 @@
   "version": "1.7.0",
   "private": true,
   "scripts": {
+    "audit:mcp": "npx --yes agent-config-guard@0.1.2 scan .cursor/mcp.json --fail-on warning",
     "dev": "prisma generate && next dev --turbo",
     "dev:email": "email dev -p 9000",
     "dev:content": "velite build --watch",
